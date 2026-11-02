@@ -1,0 +1,28 @@
+// Better-T-Stack project metadata
+//
+// Keep this file to use the `add` command.
+// Add addons: pnpm dlx create-better-t-stack@latest add
+//
+// Docs: https://better-t-stack.dev/docs
+// Stack Builder: https://better-t-stack.dev/new
+
+{
+  "$schema": "https://r2.better-t-stack.dev/schema.json",
+  "version": "3.49.0",
+  "createdAt": "2026-11-02T21:33:24.592Z",
+  "reproducibleCommand": "pnpm create better-t-stack@latest lyra-v2 --frontend react-router native-uniwind --backend none --runtime none --database none --orm none --api none --auth none --payments none --addons biome vite-plus --examples none --db-setup none --web-deploy none --server-deploy none --git --package-manager pnpm --install",
+  "database": "none",
+  "orm": "none",
+  "backend": "none",
+  "runtime": "none",
+  "frontend": ["react-router", "native-uniwind"],
+  "addons": ["biome", "vite-plus"],
+  "examples": [],
+  "auth": "none",
+  "payments": "none",
+  "packageManager": "pnpm",
+  "dbSetup": "none",
+  "api": "none",
+  "webDeploy": "none",
+  "serverDeploy": "none",
+}

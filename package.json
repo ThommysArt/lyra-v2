@@ -1,0 +1,36 @@
+{
+  "name": "lyra-v2",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "type": "module",
+  "scripts": {
+    "dev": "vp run -r dev",
+    "build": "vp run -r build",
+    "check-types": "vp run -r check-types",
+    "check": "biome check --write .",
+    "lint": "vp lint",
+    "format": "vp fmt",
+    "staged": "vp staged",
+    "hooks:setup": "vp config",
+    "dev:native": "vp run --filter native dev",
+    "dev:web": "vp run --filter web dev",
+    "env:generate": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/native/",
+    "postinstall": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/native/"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.2",
+    "@lyra-v2/config": "workspace:*",
+    "@types/node": "catalog:",
+    "rolldown": "1.2.15",
+    "typescript": "^6.0.3",
+    "varlock": "catalog:",
+    "vite-plus": "1.4.0"
+  },
+  "packageManager": "pnpm@10.33.2"
+}

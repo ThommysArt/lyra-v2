@@ -1,0 +1,3 @@
+{
+  "extends": "@lyra-v2/config/tsconfig.base.json"
+}
