@@ -1,0 +1,289 @@
+import React, { useEffect } from "react";
+import {
+	Pressable,
+	Text,
+	StyleSheet,
+	ScrollView,
+	View,
+	type ViewStyle,
+	Platform,
+	useColorScheme,
+} from "react-native";
+import { semantics } from "@expo/ui/jetpack-compose/modifiers";
+import Animated from "react-native-reanimated";
+import { tabBarController } from "./tab-controller";
+import { Feather } from "@expo/vector-icons";
+import {
+	Host,
+	Button as ExpoButton,
+	Switch as ExpoSwitch,
+	TextInput as ExpoInput,
+	useNativeState,
+} from "@expo/ui";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useLyra } from "./lyra";
+const baseColors = {
+	bg: "#0a0a0a",
+	fg: "#ededed",
+	secondary: "#888888",
+	line: "#282828",
+	surface: "#161616",
+	error: "#ffb4ab",
+};
+export function Symbol({
+	name,
+	size = 21,
+	color,
+}: {
+	name: React.ComponentProps<typeof Feather>["name"];
+	size?: number;
+	color?: string;
+}) {
+	const { s, colors } = useTheme();
+
+	return <Feather name={name} size={size} color={color ?? colors.fg} />;
+}
+export function Button({
+	title,
+	onPress,
+	primary = false,
+	disabled = false,
+	style,
+}: {
+	title: string;
+	onPress: () => void;
+	primary?: boolean;
+	disabled?: boolean;
+	icon?: React.ComponentProps<typeof Feather>["name"];
+	style?: ViewStyle;
+}) {
+	return (
+		<Host matchContents seedColor="#bdbdbd" style={style}>
+			<ExpoButton
+				label={title}
+				onPress={onPress}
+				disabled={disabled}
+				variant={primary ? "filled" : "outlined"}
+				style={{ borderRadius: 999, height: 48 }}
+			/>
+		</Host>
+	);
+}
+export function Switch({
+	value,
+	onValueChange,
+	label,
+}: {
+	value: boolean;
+	onValueChange: (value: boolean) => void;
+	label: string;
+}) {
+	return (
+		<Host matchContents seedColor="#bdbdbd">
+			<ExpoSwitch
+				value={value}
+				onValueChange={onValueChange}
+				modifiers={
+					Platform.OS === "android"
+						? [semantics({ contentDescription: label })]
+						: undefined
+				}
+			/>
+		</Host>
+	);
+}
+export function PairingLinkInput({
+	value,
+	onChangeText,
+}: {
+	value: string;
+	onChangeText: (value: string) => void;
+}) {
+	const state = useNativeState(value);
+	useEffect(() => {
+		state.value = value;
+	}, [value, state]);
+	return (
+		<Host
+			matchContents={{ vertical: true }}
+			style={{ width: "100%" }}
+			seedColor="#bdbdbd"
+		>
+			<ExpoInput
+				value={state}
+				onChangeText={onChangeText}
+				accessibilityLabel="Pairing link"
+				placeholder="lyra://pair/…"
+				autoCapitalize="none"
+				autoCorrect={false}
+				style={{
+					borderWidth: 1,
+					borderColor: "#444",
+					borderRadius: 24,
+					padding: 16,
+				}}
+			/>
+		</Host>
+	);
+}
+
+export function Page({
+	title,
+	action,
+	children,
+}: {
+	title: string;
+	action?: React.ReactNode;
+	children: React.ReactNode;
+}) {
+	const { s, colors } = useTheme();
+
+	const { error, setError } = useLyra();
+	const { scrollRef, onScroll } = tabBarController.useCollapsingScroll(
+		title.toLowerCase(),
+	);
+	const insets = useSafeAreaInsets();
+	return (
+		<View style={s.page}>
+			<Animated.ScrollView
+				ref={scrollRef}
+				onScroll={onScroll}
+				scrollEventThrottle={16}
+				contentContainerStyle={{
+					paddingTop: insets.top + 20,
+					paddingHorizontal: 24,
+					paddingBottom: insets.bottom + 106,
+				}}
+				showsVerticalScrollIndicator={false}
+			>
+				<View style={s.header}>
+					<Text style={s.h1}>{title}</Text>
+					{action}
+				</View>
+				{error ? (
+					<Pressable
+						accessibilityRole="button"
+						accessibilityLabel="Dismiss error"
+						onPress={() => setError("")}
+						style={s.error}
+					>
+						<Text style={{ color: colors.error, flex: 1 }}>{error}</Text>
+						<Symbol name="x" size={16} />
+					</Pressable>
+				) : null}
+				{children}
+			</Animated.ScrollView>
+		</View>
+	);
+}
+const baseStyles = StyleSheet.create({
+	page: { flex: 1, backgroundColor: baseColors.bg },
+	header: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		marginBottom: 32,
+	},
+	h1: {
+		color: baseColors.fg,
+		fontSize: 30,
+		fontWeight: "600",
+		letterSpacing: -1,
+	},
+	h2: {
+		color: baseColors.fg,
+		fontSize: 19,
+		fontWeight: "500",
+		letterSpacing: -0.4,
+	},
+	body: { color: baseColors.secondary, fontSize: 14, lineHeight: 22 },
+	small: { color: baseColors.secondary, fontSize: 12, lineHeight: 18 },
+	label: { color: "#777", fontSize: 12, marginTop: 30, marginBottom: 12 },
+	button: {
+		borderWidth: 1,
+		borderColor: "#353535",
+		borderRadius: 999,
+		paddingHorizontal: 17,
+		paddingVertical: 13,
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "center",
+		gap: 9,
+	},
+	buttonText: { color: baseColors.fg, fontSize: 14, fontWeight: "500" },
+	primary: { backgroundColor: baseColors.fg, borderColor: baseColors.fg },
+	row: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		gap: 16,
+		paddingVertical: 20,
+		borderBottomWidth: 1,
+		borderBottomColor: baseColors.line,
+	},
+	actions: { flexDirection: "row", gap: 10, flexWrap: "wrap" },
+	error: {
+		borderBlockColor: "#633",
+		borderTopWidth: 1,
+		borderBottomWidth: 1,
+		paddingVertical: 12,
+		marginBottom: 20,
+		flexDirection: "row",
+		alignItems: "center",
+		gap: 12,
+	},
+	empty: { paddingVertical: 48, alignItems: "center", gap: 16 },
+	input: {
+		color: baseColors.fg,
+		borderWidth: 1,
+		borderColor: "#333",
+		borderRadius: 10,
+		padding: 14,
+		fontSize: 13,
+	},
+	modal: { flex: 1, backgroundColor: baseColors.bg, padding: 24 },
+	modalHeader: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		marginBottom: 28,
+	},
+	verification: {
+		color: baseColors.fg,
+		fontSize: 30,
+		fontVariant: ["tabular-nums"],
+		letterSpacing: 4,
+		marginVertical: 20,
+	},
+	divider: { height: 1, backgroundColor: baseColors.line, marginVertical: 24 },
+});
+
+export function useTheme() {
+	const scheme = useColorScheme() === "dark" ? "dark" : "light";
+	const colors =
+		scheme === "dark"
+			? baseColors
+			: {
+					bg: "#fafafa",
+					fg: "#171717",
+					secondary: "#626262",
+					line: "#dedede",
+					surface: "#efefef",
+					error: "#b42318",
+				};
+	const s = {
+		...baseStyles,
+		page: { ...baseStyles.page, backgroundColor: colors.bg },
+		modal: { ...baseStyles.modal, backgroundColor: colors.bg },
+		row: { ...baseStyles.row, borderBottomColor: colors.line },
+		h1: { ...baseStyles.h1, color: colors.fg },
+		h2: { ...baseStyles.h2, color: colors.fg },
+		body: { ...baseStyles.body, color: colors.secondary },
+		small: { ...baseStyles.small, color: colors.secondary },
+		label: { ...baseStyles.label, color: colors.secondary },
+		input: { ...baseStyles.input, color: colors.fg, borderColor: colors.line },
+		verification: { ...baseStyles.verification, color: colors.fg },
+		divider: { ...baseStyles.divider, backgroundColor: colors.line },
+	};
+	return { colors, s, scheme };
+}

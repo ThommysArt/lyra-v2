@@ -1,0 +1,149 @@
+import Constants from "expo-constants";
+import { useState } from "react";
+import { useRouter } from "expo-router";
+import { View, Text, Pressable, Alert } from "react-native";
+import * as Clipboard from "expo-clipboard";
+import Native from "../../modules/lyra-engine";
+import { useLyra } from "../../features/lyra";
+import {
+	Page,
+	Button,
+	Symbol,
+	Switch,
+	PairingLinkInput,
+	useTheme,
+} from "../../features/ui";
+import { MyCode } from "../../features/pairing";
+export default function Settings() {
+	const { s, colors } = useTheme();
+
+	const { snapshot, running, start, run, command, setInvite, media } =
+		useLyra();
+	const router = useRouter();
+	const [advanced, setAdvanced] = useState(false);
+	const [code, setCode] = useState(false);
+	const [link, setLink] = useState("");
+	return (
+		<Page title="Settings">
+			<Text style={s.label}>CONNECTIONS</Text>
+			<View style={s.row}>
+				<View style={{ flex: 1, gap: 6 }}>
+					<Text style={s.h2}>Background connections</Text>
+					<Text style={s.small}>Keep paired devices within reach.</Text>
+				</View>
+				<Switch
+					value={running}
+					label="Background connections"
+					onValueChange={(value) =>
+						run(
+							value
+								? start
+								: async () => {
+										await media.current?.stop();
+										await Native.stopAsync();
+									},
+						)
+					}
+				/>
+			</View>
+			<View style={s.row}>
+				<View style={{ flex: 1, gap: 6 }}>
+					<Text style={[s.h2, { fontSize: 16 }]}>
+						Accept files automatically
+					</Text>
+					<Text style={s.small}>From paired devices only.</Text>
+				</View>
+				<Switch
+					value={snapshot?.autoAccept ?? false}
+					label="Accept files automatically"
+					onValueChange={(enabled) =>
+						run(() => command({ action: "setAutoAccept", enabled }))
+					}
+				/>
+			</View>
+			<Text style={[s.small, { marginTop: 18 }]}>
+				Received files save to Downloads / Lyra.
+			</Text>
+			<Text style={s.label}>PAIRING</Text>
+			<View style={s.row}>
+				<Text style={s.body}>Your pairing code</Text>
+				<Button
+					title="Show code"
+					onPress={() =>
+						run(async () => {
+							if (!running) await start();
+							setCode(true);
+						})
+					}
+				/>
+			</View>
+			<Text style={s.label}>PAIRED DEVICES</Text>
+			{snapshot?.peers.map((p) => (
+				<View style={s.row} key={p.device.id}>
+					<Text style={[s.body, { flex: 1 }]}>{p.device.name}</Text>
+					<Pressable
+						accessibilityRole="button"
+						accessibilityLabel={`Remove ${p.device.name}`}
+						onPress={() =>
+							Alert.alert("Remove pairing?", p.device.name, [
+								{ text: "Cancel", style: "cancel" },
+								{
+									text: "Remove",
+									style: "destructive",
+									onPress: () =>
+										run(() =>
+											command({ action: "unpair", peerId: p.device.id }),
+										),
+								},
+							])
+						}
+					>
+						<Symbol name="minus-circle" color="#888" />
+					</Pressable>
+				</View>
+			))}
+			<Pressable
+				accessibilityRole="button"
+				accessibilityLabel="Advanced pairing"
+				onPress={() => setAdvanced(!advanced)}
+				style={[s.row, { marginTop: 24 }]}
+			>
+				<Text style={s.body}>Advanced pairing</Text>
+				<Symbol name={advanced ? "chevron-up" : "chevron-down"} size={18} />
+			</Pressable>
+			{advanced && (
+				<View style={{ gap: 16, paddingVertical: 20 }}>
+					<Button
+						title="Copy pairing link"
+						onPress={() =>
+							run(() => Clipboard.setStringAsync(snapshot?.invite || ""))
+						}
+					/>
+					<PairingLinkInput value={link} onChangeText={setLink} />
+					<View style={s.actions}>
+						<Button
+							title="Paste link"
+							onPress={() =>
+								run(async () => setLink(await Clipboard.getStringAsync()))
+							}
+						/>
+						<Button
+							title="Connect"
+							disabled={!link}
+							onPress={() => {
+								setInvite(link);
+								router.navigate("/");
+							}}
+						/>
+					</View>
+				</View>
+			)}
+			<Text style={[s.small, { marginTop: 40 }]}>
+				Lyra{" "}
+				{Constants.expoConfig?.extra?.lyraRelease?.label ??
+					Constants.expoConfig?.version}
+			</Text>
+			<MyCode visible={code} onClose={() => setCode(false)} />
+		</Page>
+	);
+}

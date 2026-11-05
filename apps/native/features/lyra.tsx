@@ -1,0 +1,244 @@
+import React, {
+	createContext,
+	useContext,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
+import { AppState, Linking, Dimensions, PixelRatio } from "react-native";
+import * as Crypto from "expo-crypto";
+import * as DocumentPicker from "expo-document-picker";
+import {
+	mediaDevices,
+	RTCPeerConnection,
+	RTCRtpSender,
+} from "react-native-webrtc";
+import Native from "../modules/lyra-engine";
+import type { Snapshot, Command, Device } from "@lyra-v2/protocol";
+import {
+	ScreenController,
+	type ScreenState,
+	type Peer,
+	type Stream,
+	type Signal,
+} from "@lyra-v2/protocol/screen";
+type ContextValue = {
+	snapshot?: Snapshot;
+	running: boolean;
+	error: string;
+	setError: (v: string) => void;
+	busy: boolean;
+	selected: string;
+	setSelected: (v: string) => void;
+	invite: string;
+	setInvite: (v: string) => void;
+	screen: ScreenState;
+	media: React.MutableRefObject<ScreenController | null>;
+	command: (c: Command) => Promise<any>;
+	run: (fn: () => Promise<unknown>) => void;
+	start: () => Promise<void>;
+	connect: (value: string | Device) => Promise<void>;
+	sendFiles: (peerId?: string) => Promise<void>;
+	fullscreen: boolean;
+	setFullscreen: (v: boolean) => void;
+};
+const Lyra = createContext<ContextValue | null>(null);
+export const useLyra = () => {
+	const value = useContext(Lyra);
+	if (!value) throw new Error("Lyra context missing");
+	return value;
+};
+export function LyraProvider({ children }: { children: React.ReactNode }) {
+	const [snapshot, setSnapshot] = useState<Snapshot>();
+	const [running, setRunning] = useState(false);
+	const [error, setError] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [selected, setSelected] = useState("");
+	const [invite, setInvite] = useState("");
+	const [screen, setScreen] = useState<ScreenState>({ status: "idle" });
+	const [shared, setShared] = useState<{ uri: string; name: string }[]>([]);
+	const [fullscreen, setFullscreen] = useState(false);
+	const media = useRef<ScreenController | null>(null);
+	const command = async (c: Command) => {
+		const value = JSON.parse(await Native.commandAsync(JSON.stringify(c)));
+		if (value.error) throw new Error(value.error);
+		return value.result;
+	};
+	const run = (fn: () => Promise<unknown>) => {
+		setBusy(true);
+		setError("");
+		void fn()
+			.catch((e) => setError(String(e.message || e)))
+			.finally(() => setBusy(false));
+	};
+	const start = async () => {
+		await Native.requestPermissionsAsync();
+		await Native.startAsync();
+	};
+	const connect = async (value: string | Device) => {
+		await command(
+			typeof value === "string"
+				? { action: "pair", invite: value }
+				: { action: "pair", device: value },
+		);
+		setInvite("");
+	};
+	const sendFiles = async (peerId?: string) => {
+		const destination = peerId ?? selected;
+		if (!destination) throw new Error("Select a device first");
+		let files = shared;
+		if (!files.length) {
+			const result = await DocumentPicker.getDocumentAsync({
+				multiple: true,
+				copyToCacheDirectory: false,
+			});
+			if (result.canceled) return;
+			files = result.assets.map((f) => ({ uri: f.uri, name: f.name }));
+		}
+		for (const file of files) {
+			const result = JSON.parse(
+				await Native.sendUriAsync(destination, file.uri, file.name),
+			);
+			if (result.error) throw new Error(result.error);
+		}
+		setShared([]);
+	};
+	useEffect(() => {
+		let live = true,
+			fetching = false,
+			last = 0;
+		const controller = new ScreenController({
+			nativeSender: {
+				start: async (target, peerId, sessionId) => {
+					const state: Snapshot = await command({ action: "snapshot" });
+					const peer = state.peers.find(
+						(p) => p.device.id === peerId && p.confirmed,
+					)?.device;
+					if (
+						!peer ||
+						peer.fingerprint !== target.fingerprint ||
+						new URL(peer.address).origin !== new URL(target.url).origin
+					)
+						throw new Error(
+							"Screen destination does not match the paired device",
+						);
+					await Native.startScreenAsync(
+						JSON.stringify({ ...target, sessionId }),
+					);
+				},
+				stop: (sessionId) => Native.stopScreenAsync(sessionId),
+			},
+			id: () => Crypto.randomUUID(),
+			makePeer: () =>
+				new RTCPeerConnection({ iceServers: [] }) as unknown as Peer,
+			prepareVideoSender: (peer) => {
+				const codecs = RTCRtpSender.getCapabilities("video").codecs;
+				const h264 = codecs.filter(
+					(c) => c.mimeType.toLowerCase() === "video/h264",
+				);
+				if (!h264.length) return;
+				const preferred = [
+					...h264,
+					...codecs.filter((c) => c.mimeType.toLowerCase() !== "video/h264"),
+				];
+				for (const transceiver of (
+					peer as unknown as RTCPeerConnection
+				).getTransceivers()) {
+					if (transceiver.sender.track?.kind === "video")
+						transceiver.setCodecPreferences(preferred);
+				}
+			},
+			capture: async () =>
+				(await mediaDevices.getDisplayMedia({
+					android: {
+						resolutionScale: Math.min(
+							1,
+							1920 /
+								(Math.max(
+									Dimensions.get("screen").width,
+									Dimensions.get("screen").height,
+								) *
+									PixelRatio.get()),
+						),
+					},
+				} as any)) as unknown as Stream,
+			send: (peerId, message) => command({ action: "signal", peerId, message }),
+			update: (s) => {
+				if (live) setScreen(s);
+			},
+		});
+		media.current = controller;
+		const refresh = async () => {
+			if (fetching) return;
+			fetching = true;
+			try {
+				const capture = JSON.parse(await Native.screenStatusAsync());
+				await controller.nativeStatus(capture);
+				const s: Snapshot = await command({ action: "snapshot" });
+				if (!live) return;
+				setSnapshot(s);
+				setRunning(true);
+				if (s.events.length && s.events.at(-1)!.seq < last) last = 0;
+				for (const event of s.events.filter((e) => e.seq > last)) {
+					last = event.seq;
+					if (event.kind === "signal")
+						await controller.receive(
+							event.data.peerId as string,
+							event.data.message as unknown as Signal,
+						);
+					if (event.kind === "transferError")
+						setError(String(event.data.error));
+				}
+				const files = JSON.parse(await Native.takeSharedFilesAsync());
+				if (files.length) setShared((v) => [...v, ...files]);
+			} catch {
+				if (live) setRunning(false);
+			} finally {
+				fetching = false;
+			}
+		};
+		const initial = (url: string | null) => {
+			if (url?.startsWith("lyra://pair/")) setInvite(url);
+		};
+		void Linking.getInitialURL().then(initial);
+		const urls = Linking.addEventListener("url", (e) => initial(e.url));
+		const active = AppState.addEventListener("change", (s) => {
+			if (s === "active") void refresh();
+		});
+		void refresh();
+		const timer = setInterval(refresh, 500);
+		return () => {
+			live = false;
+			clearInterval(timer);
+			urls.remove();
+			active.remove();
+			void controller.stop();
+		};
+	}, []);
+	return (
+		<Lyra.Provider
+			value={{
+				snapshot,
+				running,
+				error,
+				setError,
+				busy,
+				selected,
+				setSelected,
+				invite,
+				setInvite,
+				screen,
+				media,
+				command,
+				run,
+				start,
+				connect,
+				sendFiles,
+				fullscreen,
+				setFullscreen,
+			}}
+		>
+			{children}
+		</Lyra.Provider>
+	);
+}

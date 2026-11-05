@@ -1,0 +1,35 @@
+diff --git a/android/src/main/java/com/oney/WebRTCModule/ScreenCaptureController.java b/android/src/main/java/com/oney/WebRTCModule/ScreenCaptureController.java
+index 554739d2c8d7eb65564f15eb7affd3271cfa6c9f..6bb86e9b7eda3dd984bd72b0307cc5a1da2d9b08 100644
+--- a/android/src/main/java/com/oney/WebRTCModule/ScreenCaptureController.java
++++ b/android/src/main/java/com/oney/WebRTCModule/ScreenCaptureController.java
+@@ -24,6 +24,8 @@ public class ScreenCaptureController extends AbstractVideoCaptureController {
+     private final OrientationEventListener orientationListener;
+ 
+     private final Context context;
++    private int captureWidth;
++    private int captureHeight;
+ 
+     public ScreenCaptureController(Context context, int width, int height, Intent mediaProjectionPermissionResultData, float resolutionScale) {
+         super((int)(width * resolutionScale), (int)(height * resolutionScale), DEFAULT_FPS);
+@@ -31,6 +33,8 @@ public class ScreenCaptureController extends AbstractVideoCaptureController {
+         this.mediaProjectionPermissionResultData = mediaProjectionPermissionResultData;
+ 
+         this.context = context;
++        captureWidth = (int)(width * resolutionScale);
++        captureHeight = (int)(height * resolutionScale);
+ 
+         this.orientationListener = new OrientationEventListener(context) {
+             @Override
+@@ -39,6 +43,12 @@ public class ScreenCaptureController extends AbstractVideoCaptureController {
+                 final int width = (int)(displayMetrics.widthPixels * resolutionScale);
+                 final int height = (int)(displayMetrics.heightPixels * resolutionScale);
+ 
++                // Sensor events fire while the phone moves, even without a display rotation.
++                // Reconfiguring unchanged dimensions repeatedly resets capture and damages quality.
++                if (width == captureWidth && height == captureHeight) return;
++                captureWidth = width;
++                captureHeight = height;
++
+                 // Pivot to the executor thread because videoCapturer.changeCaptureFormat runs in the main
+                 // thread and may deadlock.
+                 ThreadUtils.runOnExecutor(() -> {

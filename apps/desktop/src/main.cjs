@@ -1,0 +1,525 @@
+const {
+	app,
+	BrowserWindow,
+	ipcMain,
+	dialog,
+	Tray,
+	Menu,
+	Notification,
+	safeStorage,
+	session,
+	desktopCapturer,
+	shell,
+	nativeImage,
+} = require("electron");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const readline = require("node:readline");
+const crypto = require("node:crypto");
+if (process.env.LYRA_TEST_DATA_DIR && !app.isPackaged)
+	app.setPath("userData", path.resolve(process.env.LYRA_TEST_DATA_DIR));
+const viewerWindows = new Set();
+let localEnginePin;
+let window,
+	tray,
+	engine,
+	quit = false,
+	readyPromise,
+	engineFailure,
+	pendingFiles = [],
+	lastEvent = 0;
+app.setName("Lyra");
+if (process.platform === "win32") app.setAppUserModelId("app.lyra.share");
+const waiting = new Map();
+const approvedFiles = new Set();
+let serial = 0;
+const lock = app.requestSingleInstanceLock();
+if (!lock) app.quit();
+function addresses() {
+	return Object.entries(os.networkInterfaces())
+		.sort(
+			([a], [b]) =>
+				Number(/^(docker|br-|veth|virbr|tun|tailscale)/.test(a)) -
+				Number(/^(docker|br-|veth|virbr|tun|tailscale)/.test(b)),
+		)
+		.flatMap(([, entries]) => entries || [])
+		.filter(
+			(a) =>
+				a &&
+				a.family === "IPv4" &&
+				!a.internal &&
+				/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address),
+		)
+		.map((a) => a.address);
+}
+function sharedArgs(args) {
+	const files = args.filter(
+		(a) => !a.startsWith("-") && fs.existsSync(a) && fs.statSync(a).isFile(),
+	);
+	files.forEach((file) => approvedFiles.add(file));
+	return files;
+}
+app.on("second-instance", (_, args) => {
+	pendingFiles.push(...sharedArgs(args.slice(1)));
+	window?.show();
+});
+function enginePath() {
+	const executable =
+		process.platform === "win32" ? "lyra-engine.exe" : "lyra-engine";
+	return app.isPackaged
+		? path.join(process.resourcesPath, "engine", executable)
+		: path.resolve(__dirname, "../../../target/debug", executable);
+}
+function protectKey() {
+	const dir = app.getPath("userData");
+	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const keyPath = path.join(dir, "protection.key");
+	if (
+		!safeStorage.isEncryptionAvailable() ||
+		(process.platform === "linux" &&
+			safeStorage.getSelectedStorageBackend() === "basic_text")
+	)
+		throw new Error(
+			"Unlock your desktop keyring to protect Lyra’s identity, then restart Lyra.",
+		);
+	if (fs.existsSync(keyPath))
+		return safeStorage.decryptString(fs.readFileSync(keyPath));
+	const key = crypto.randomBytes(32).toString("base64");
+	fs.writeFileSync(keyPath, safeStorage.encryptString(key), { mode: 0o600 });
+	return key;
+}
+function startEngine() {
+	readyPromise = new Promise((resolve, reject) => {
+		let key;
+		try {
+			key = protectKey();
+		} catch (e) {
+			engineFailure = e.message;
+			reject(e);
+			return;
+		}
+		engine = spawn(enginePath(), [], {
+			stdio: ["pipe", "pipe", "pipe"],
+			windowsHide: true,
+		});
+		engine.on("error", (e) => {
+			engineFailure = e.message;
+			reject(e);
+		});
+		engine.stderr.on("data", (b) => console.error("[engine]", b.toString()));
+		readline.createInterface({ input: engine.stdout }).on("line", (line) => {
+			try {
+				const reply = JSON.parse(line);
+				if (reply.ready) {
+ localEnginePin = reply.snapshot.device.fingerprint;
+					resolve(reply.snapshot);
+					return;
+				}
+				const p = waiting.get(reply.requestId);
+				if (p) {
+					clearTimeout(p.timer);
+					waiting.delete(reply.requestId);
+					reply.error
+						? p.reject(new Error(reply.error))
+						: p.resolve(reply.result);
+				}
+			} catch (e) {
+				console.error("Invalid engine response", e);
+			}
+		});
+		engine.on("exit", () => {
+			engineFailure = "The connection service stopped. Restart Lyra.";
+			for (const p of waiting.values()) p.reject(new Error(engineFailure));
+			waiting.clear();
+			reject(new Error(engineFailure));
+		});
+		engine.stdin.write(
+			JSON.stringify({
+				config: {
+					root: path.join(app.getPath("userData"), "engine"),
+					downloads: app.getPath("downloads"),
+					name: os.hostname(),
+					platform: process.platform,
+					port:
+						process.env.LYRA_LISTEN_PORT
+							? Number(process.env.LYRA_LISTEN_PORT)
+							: 53328,
+					advertisedHost: addresses()[0] || "127.0.0.1",
+					disableDiscovery: false,
+				},
+				masterKey: key,
+			}) + "\n",
+		);
+		key = "";
+	});
+	readyPromise.catch(() => {});
+}
+async function command(cmd) {
+	await readyPromise;
+	if (engineFailure) throw new Error(engineFailure);
+	const requestId = ++serial;
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => {
+			waiting.delete(requestId);
+			reject(new Error("Service request timed out"));
+		}, 35000);
+		waiting.set(requestId, { resolve, reject, timer });
+		engine.stdin.write(JSON.stringify({ ...cmd, requestId }) + "\n");
+	});
+}
+async function makeWindow() {
+	window = new BrowserWindow({
+		width: 1100,
+		height: 780,
+		minWidth: 760,
+		minHeight: 600,
+		backgroundColor: process.platform === "linux" ? "#00000000" : "#0a0a0a",
+		transparent: process.platform === "linux",
+		frame: false,
+		roundedCorners: true,
+		autoHideMenuBar: true,
+		icon: path.join(__dirname, "../resources/icons/256x256.png"),
+		show: !process.argv.includes("--hidden"),
+		webPreferences: {
+			preload: path.join(__dirname, "preload.cjs"),
+			contextIsolation: true,
+			nodeIntegration: false,
+			sandbox: true,
+			backgroundThrottling: false,
+		},
+	});
+	window.on("close", (e) => {
+		if (!quit) {
+			e.preventDefault();
+			window.hide();
+		}
+	});
+	window.setMenu(null);
+	window.webContents.setWindowOpenHandler(({ url }) => {
+		const target = new URL(url),
+			current = new URL(window.webContents.getURL());
+		if (
+			target.protocol !== current.protocol ||
+			target.host !== current.host ||
+			target.pathname !== current.pathname ||
+			target.searchParams.get("viewer") !== "1"
+		)
+			return { action: "deny" };
+		return {
+			action: "allow",
+			overrideBrowserWindowOptions: {
+				frame: false,
+				roundedCorners: true,
+				transparent: process.platform === "linux",
+				autoHideMenuBar: true,
+				backgroundColor: process.platform === "linux" ? "#00000000" : "#090909",
+				width: 440,
+				height: 760,
+				minWidth: 260,
+				minHeight: 240,
+				webPreferences: {
+					preload: path.join(__dirname, "preload.cjs"),
+					contextIsolation: true,
+					nodeIntegration: false,
+					sandbox: true,
+					backgroundThrottling: false,
+				},
+			},
+		};
+	});
+	window.webContents.on("did-create-window", (child, details) => {
+		viewerWindows.add(child);
+		child.setMenu(null);
+		child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+		child.webContents.on("will-navigate", (event, url) => {
+			if (url !== details.url) event.preventDefault();
+		});
+		child.on("closed", () => viewerWindows.delete(child));
+	});
+	window.webContents.on("will-navigate", (event, url) => {
+		if (
+			!url.startsWith("file:") &&
+			!url.startsWith(process.env.LYRA_DEV_URL || "file:")
+		)
+			event.preventDefault();
+	});
+	session.defaultSession.setDisplayMediaRequestHandler(async (_, callback) => {
+		try {
+			const sources = await desktopCapturer.getSources({
+				types: ["screen", "window"],
+			});
+			if (!sources.length) {
+				callback({});
+				return;
+			}
+			if (
+				process.platform === "linux" &&
+				process.env.XDG_SESSION_TYPE === "wayland"
+			) {
+				callback({ video: sources[0] });
+				return;
+			}
+			const choice = await dialog.showMessageBox(window, {
+				type: "question",
+				title: "Choose what to share",
+				message: "Select a screen or window",
+				buttons: [...sources.map((s) => s.name), "Cancel"],
+				cancelId: sources.length,
+			});
+			if (choice.response >= sources.length) {
+				callback({});
+				return;
+			}
+			callback({ video: sources[choice.response] });
+		} catch {
+			callback({});
+		}
+	});
+ session.defaultSession.setCertificateVerifyProc((request,callback)=>{
+  if(request.hostname !== '127.0.0.1') return callback(-3);
+  try {const fingerprint=new crypto.X509Certificate(request.certificate.data).fingerprint256.replaceAll(':','').toLowerCase();callback(fingerprint === localEnginePin ? 0 : -2);}catch{callback(-2);}
+ });
+
+	if (process.env.LYRA_DEV_URL) await window.loadURL(process.env.LYRA_DEV_URL);
+	else await window.loadFile(path.join(__dirname, "../dist/index.html"));
+}
+const allowed = new Set([
+	...(!app.isPackaged && process.env.LYRA_TEST_DATA_DIR
+		? ["setPeerAddress"]
+		: []),
+	"snapshot",
+	"invite",
+	"pair",
+	"approvePair",
+	"rejectPair",
+	"unpair",
+	"setAutoAccept",
+	"send",
+	"resume",
+	"acceptTransfer",
+	"cancel",
+	"signal", "screenReceive", "screenClose",
+]);
+ipcMain.handle("lyra:command", async (event, cmd) => {
+	if (event.sender !== window?.webContents || !cmd || !allowed.has(cmd.action))
+		throw new Error("Invalid command");
+	if (cmd.action === "send" && !approvedFiles.has(cmd.path))
+		throw new Error("Choose this file before sending it");
+	return command(cmd);
+});
+function checkSender(event) {
+	if (event.sender !== window?.webContents) throw new Error("Invalid window");
+}
+ipcMain.handle("lyra:files", async (event) => {
+	checkSender(event);
+	const result = await dialog.showOpenDialog(window, {
+		properties: ["openFile", "multiSelections"],
+	});
+	const files = result.canceled ? [] : result.filePaths;
+	files.forEach((file) => approvedFiles.add(file));
+	return files;
+});
+ipcMain.handle("lyra:shared-files", (event) => {
+	checkSender(event);
+	const files = pendingFiles;
+	pendingFiles = [];
+	return files;
+});
+ipcMain.handle("lyra:reveal", async (event, id) => {
+	checkSender(event);
+	const s = await command({ action: "snapshot" });
+	const t = s.transfers.find(
+		(t) => t.id === id && t.state === "complete" && t.direction === "receive",
+	);
+	if (t?.destination) shell.showItemInFolder(t.destination);
+});
+ipcMain.handle("lyra:settings", async (event, value) => {
+	checkSender(event);
+	if (typeof value?.startAtLogin === "boolean") {
+		if (process.platform === "win32")
+			app.setLoginItemSettings({
+				openAtLogin: value.startAtLogin,
+				args: ["--hidden"],
+			});
+		else {
+			const dir = path.join(os.homedir(), ".config/autostart");
+			fs.mkdirSync(dir, { recursive: true });
+			const dest = path.join(dir, "lyra.desktop");
+			if (value.startAtLogin)
+				fs.writeFileSync(
+					dest,
+					`[Desktop Entry]\nType=Application\nName=Lyra\nExec="${process.env.APPIMAGE || process.execPath}" --hidden\nTerminal=false\n`,
+				);
+			else if (fs.existsSync(dest)) fs.unlinkSync(dest);
+		}
+	}
+	return {
+		startAtLogin:
+			process.platform === "win32"
+				? app.getLoginItemSettings().openAtLogin
+				: fs.existsSync(
+						path.join(os.homedir(), ".config/autostart/lyra.desktop"),
+					),
+	};
+});
+function chromeSender(event) {
+	const target = BrowserWindow.fromWebContents(event.sender);
+	if (!target || (target !== window && !viewerWindows.has(target)))
+		throw new Error("Invalid window");
+	return target;
+}
+ipcMain.handle("lyra:chrome-info", (event) => {
+	const target = chromeSender(event);
+	let side = process.platform === "darwin" ? "left" : "right";
+	if (process.platform === "linux")
+		try {
+			const layout = require("node:child_process")
+				.execFileSync(
+					"gsettings",
+					["get", "org.gnome.desktop.wm.preferences", "button-layout"],
+					{ encoding: "utf8", timeout: 1000 },
+				)
+				.replaceAll("'", "")
+				.trim();
+			if (layout.split(":")[0].includes("close")) side = "left";
+		} catch {}
+	return { side, platform: process.platform, maximized: target.isMaximized(), label: require('../package.json').lyraRelease.label };
+});
+ipcMain.handle("lyra:window-action", (event, action) => {
+	const target = chromeSender(event);
+	if (action === "close") target.close();
+	else if (action === "minimize") target.minimize();
+	else if (action === "maximize")
+		target.isMaximized() ? target.unmaximize() : target.maximize();
+	else throw new Error("Unknown window action");
+});
+ipcMain.handle("lyra:viewer-size", (event, value) => {
+	const target = chromeSender(event);
+	if (!viewerWindows.has(target)) throw new Error("Viewer only");
+	const { width, height, phone } = value || {};
+	if (
+		!Number.isFinite(width) ||
+		!Number.isFinite(height) ||
+		width < 1 ||
+		height < 1 ||
+		width > 16384 ||
+		height > 16384
+	)
+		return;
+	const { screen } = require("electron");
+	const current = target.getBounds();
+	const area = screen.getDisplayMatching(current).workArea;
+	const ratio = width / height;
+	const margin = phone ? 48 : 24;
+	const top = 72;
+	let h = Math.min(area.height * 0.86, phone ? 860 : 720),
+		w = (h - top - margin) * ratio + margin;
+	if (w > area.width * 0.85) {
+		w = area.width * 0.85;
+		h = (w - margin) / ratio + margin + top;
+	}
+	w = Math.round(Math.max(280, w));
+	h = Math.round(Math.max(260, h));
+	target.setAspectRatio(phone ? w / h : 0);
+	target.setBounds(
+		{
+			x: Math.max(
+				area.x,
+				Math.min(
+					area.x + area.width - w,
+					Math.round(current.x + current.width / 2 - w / 2),
+				),
+			),
+			y: Math.max(
+				area.y,
+				Math.min(
+					area.y + area.height - h,
+					Math.round(current.y + current.height / 2 - h / 2),
+				),
+			),
+			width: w,
+			height: h,
+		},
+		true,
+	);
+});
+app
+	.whenReady()
+	.then(async () => {
+		if (!lock) return;
+		Menu.setApplicationMenu(null);
+		pendingFiles = sharedArgs(process.argv.slice(app.isPackaged ? 1 : 2));
+		startEngine();
+		await makeWindow();
+		const icon = nativeImage
+			.createFromPath(path.join(__dirname, "../resources/tray.png"))
+			.resize({ width: 24, height: 24 });
+		if (process.platform === "darwin") icon.setTemplateImage(true);
+		tray = new Tray(icon);
+		tray.setToolTip("Lyra");
+		tray.setContextMenu(
+			Menu.buildFromTemplate([
+				{ label: "Open Lyra", click: () => window.show() },
+				{
+					label: "Quit Lyra",
+					click: () => {
+						quit = true;
+						app.quit();
+					},
+				},
+			]),
+		);
+		tray.on("click", () => window.show());
+		let advertisedHost = addresses()[0] || "127.0.0.1";
+		const timer = setInterval(async () => {
+			try {
+				const host = addresses()[0] || "127.0.0.1";
+				if (host !== advertisedHost) {
+					await command({ action: "setAddress", host });
+					advertisedHost = host;
+				}
+				const s = await command({ action: "snapshot" });
+				for (const e of s.events.filter((e) => e.seq > lastEvent)) {
+					lastEvent = e.seq;
+					if (
+						(["pairRequest", "transferOffer", "transferComplete"].includes(
+							e.kind,
+						) ||
+							(e.kind === "signal" &&
+								["share-request", "view-request"].includes(
+									e.data.message?.type,
+								))) &&
+						Notification.isSupported()
+					) {
+						const n = new Notification({
+							title:
+								e.kind === "pairRequest"
+									? "Pairing request"
+									: e.kind === "transferOffer"
+										? "Incoming file"
+										: e.kind === "signal"
+											? "Screen-sharing request"
+											: "Transfer complete",
+							body: e.data.name || e.data.device?.name || "Open Lyra to review",
+						});
+						n.on("click", () => window.show());
+						n.show();
+					}
+				}
+			} catch {}
+		}, 1500);
+		timer.unref();
+	})
+	.catch((e) => {
+		dialog.showErrorBox("Lyra could not start", e.message);
+		quit = true;
+		app.quit();
+	});
+app.on("before-quit", () => {
+	quit = true;
+	engine?.stdin.end();
+});
+app.on("window-all-closed", () => {});
+app.on("activate", () => window?.show());

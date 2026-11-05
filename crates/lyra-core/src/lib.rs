@@ -1,0 +1,590 @@
+#[cfg(target_os = "android")]
+mod android;
+pub mod model;
+mod screen;
+pub mod security;
+pub mod storage;
+mod transfer;
+mod wire;
+use anyhow::{bail, Context, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use ed25519_dalek::SigningKey;
+use model::*;
+use security::{digest, now, Secrets, Signed};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    fs,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+};
+
+pub const CHUNK: usize = 16 * 1024 * 1024;
+pub struct Engine {
+    pub config: Config,
+    pub device: Device,
+    pub address: Mutex<String>,
+    pub signing: SigningKey,
+    pub secrets: Secrets,
+    pub journal: Mutex<Journal>,
+    pub nearby: Mutex<BTreeMap<String, Device>>,
+    pub online: Mutex<BTreeMap<String, u64>>,
+    pub events: Mutex<VecDeque<Event>>,
+    pub sequence: AtomicU64,
+    pub replay: Mutex<BTreeMap<String, u64>>,
+    pub clients: Mutex<BTreeMap<String, reqwest::Client>>,
+    pub transfer_started: Mutex<BTreeMap<String, (u64, std::time::Instant)>>,
+    pub transfer_rates: Mutex<BTreeMap<String, (u64, std::time::Instant, f64)>>,
+    pub screen_relays: Mutex<BTreeMap<String, screen::Relay>>,
+    pub send_slots: Arc<tokio::sync::Semaphore>,
+    pub shutdown: tokio::sync::watch::Sender<bool>,
+    pub receiving: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    pub discovery: Mutex<Option<mdns_sd::ServiceDaemon>>,
+}
+impl Engine {
+    pub async fn start(config: Config, master: &str) -> Result<Arc<Self>> {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let root = PathBuf::from(&config.root);
+        fs::create_dir_all(&root)?;
+        fs::create_dir_all(&config.downloads)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+        }
+        let secrets = Secrets::load(&root, master)?;
+        let signing = secrets.signing_key()?;
+        let key = security::encode(signing.verifying_key().to_bytes());
+        let listener = std::net::TcpListener::bind(("0.0.0.0", config.port))?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let host = config
+            .advertised_host
+            .clone()
+            .unwrap_or_else(|| "127.0.0.1".into());
+        let device = Device {
+            id: digest(&key),
+            key,
+            name: config.name.clone(),
+            fingerprint: digest(security::decode(&secrets.certificate)?),
+            address: format!("https://{host}:{port}"),
+            platform: config.platform.clone(),
+        };
+        let journal_path = root.join("journal.json");
+        // A durable replacement left by a crash wins over the old journal.
+        let recovery = root.join("journal.new");
+        let mut journal = if recovery.exists() {
+            serde_json::from_slice::<Journal>(&fs::read(&recovery)?)?
+        } else if journal_path.exists() {
+            serde_json::from_slice::<Journal>(&fs::read(&journal_path)?)?
+        } else {
+            Journal::default()
+        };
+        for t in journal.transfers.values_mut() {
+            if t.direction == "send" && !matches!(t.state.as_str(), "complete" | "cancelled") {
+                t.state = "paused".into();
+                t.error = Some("Transfer interrupted. Resume when the device is available.".into());
+            }
+        }
+        let (shutdown, _) = tokio::sync::watch::channel(false);
+        let engine = Arc::new(Self {
+            address: Mutex::new(device.address.clone()),
+            config,
+            device,
+            signing,
+            secrets,
+            journal: Mutex::new(journal),
+            nearby: Mutex::new(BTreeMap::new()),
+            online: Mutex::new(BTreeMap::new()),
+            events: Mutex::new(VecDeque::new()),
+            sequence: AtomicU64::new(0),
+            replay: Mutex::new(BTreeMap::new()),
+            clients: Mutex::new(BTreeMap::new()),
+            transfer_rates: Mutex::new(BTreeMap::new()),
+            transfer_started: Mutex::new(BTreeMap::new()),
+            screen_relays: Mutex::new(BTreeMap::new()),
+            send_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+            shutdown,
+            receiving: Mutex::new(BTreeMap::new()),
+            discovery: Mutex::new(None),
+        });
+        engine.save()?;
+        wire::serve(engine.clone(), listener).await?;
+        if !engine.config.disable_discovery {
+            if let Err(e) = wire::discovery(engine.clone(), port) {
+                engine.event(
+                    "warning",
+                    json!({"message":format!("Discovery unavailable: {e}. Use the pairing link.")}),
+                );
+            }
+        }
+        let e = engine.clone();
+        tokio::spawn(async move {
+            let mut stop = e.shutdown.subscribe();
+            loop {
+                tokio::select! {_=stop.changed()=>break,_=tokio::time::sleep(std::time::Duration::from_secs(3))=>{}}
+                let pending: Vec<_> = e
+                    .journal
+                    .lock()
+                    .unwrap()
+                    .pairings
+                    .values()
+                    .filter(|p| p.outbound && !p.committed)
+                    .cloned()
+                    .collect();
+                let mut work = tokio::task::JoinSet::new();
+                for p in pending {
+                    let e = e.clone();
+                    work.spawn(async move {
+                        if let Err(error) = e.finish_pair(p).await {
+                            e.event("pairProgress", json!({"error":error.to_string()}));
+                        }
+                    });
+                }
+                let peers: Vec<_> = e.journal.lock().unwrap().peers.values().cloned().collect();
+                for p in peers {
+                    let e = e.clone();
+                    work.spawn(async move {
+                        if e.rpc(&p.device, "ping", json!({})).await.is_ok() {
+                            e.online.lock().unwrap().insert(p.device.id.clone(), now());
+                        }
+                    });
+                }
+                while work.join_next().await.is_some() {}
+            }
+        });
+        Ok(engine)
+    }
+    pub fn stop(&self) {
+        let _ = self.shutdown.send(true);
+        if let Some(d) = self.discovery.lock().unwrap().take() {
+            let _ = d.shutdown();
+        }
+    }
+    pub fn save(&self) -> Result<()> {
+        let j = self.journal.lock().unwrap();
+        storage::atomic_write(
+            &PathBuf::from(&self.config.root).join("journal.json"),
+            &serde_json::to_vec(&*j)?,
+        )
+    }
+    pub fn event(&self, kind: &str, data: Value) {
+        let seq = self.sequence.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut events = self.events.lock().unwrap();
+        if events.len() >= 100 {
+            events.pop_front();
+        }
+        events.push_back(Event {
+            seq,
+            kind: kind.into(),
+            data,
+        });
+    }
+    pub fn snapshot(&self) -> Value {
+        let journal = self.journal.lock().unwrap();
+        let online = self.online.lock().unwrap();
+        let mut rates = self.transfer_rates.lock().unwrap();
+        let transfers: Vec<_> = journal
+            .transfers
+            .values()
+            .map(|t| {
+                let sample =
+                    rates
+                        .entry(t.id.clone())
+                        .or_insert((t.offset, std::time::Instant::now(), 0.0));
+                let elapsed = sample.1.elapsed().as_secs_f64();
+                if elapsed >= 0.2 {
+                    let current = t.offset.saturating_sub(sample.0) as f64 / elapsed;
+                    sample.2 = if sample.2 == 0.0 {
+                        current
+                    } else {
+                        sample.2 * 0.35 + current * 0.65
+                    };
+                    sample.0 = t.offset;
+                    sample.1 = std::time::Instant::now();
+                }
+                let mut v = serde_json::to_value(t).unwrap();
+                v["bytesPerSecond"] =
+                    json!(if matches!(t.state.as_str(), "sending" | "receiving") {
+                        sample.2
+                    } else {
+                        t.bytes_per_second
+                    });
+                v
+            })
+            .collect();
+        json!({"protocol":1,"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
+    }
+    pub fn current_device(&self) -> Device {
+        let mut d = self.device.clone();
+        d.address = self.address.lock().unwrap().clone();
+        d
+    }
+    pub fn invite(&self) -> String {
+        format!(
+            "lyra://pair/{}",
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&self.current_device()).unwrap())
+        )
+    }
+    pub fn verify(&self, s: &Signed, action: &str, paired: bool) -> Result<()> {
+        s.verify(action)?;
+        if s.recipient != self.device.id {
+            bail!("Request is addressed to another device");
+        }
+        if paired {
+            let id = digest(&s.key);
+            if !self
+                .journal
+                .lock()
+                .unwrap()
+                .peers
+                .get(&id)
+                .map(|p| p.device.key == s.key && p.confirmed)
+                .unwrap_or(false)
+            {
+                bail!("Pairing required");
+            }
+        }
+        let mut r = self.replay.lock().unwrap();
+        r.retain(|_, t| now().saturating_sub(*t) < 125);
+        if r.len() > 10_000 {
+            bail!("Too many requests");
+        }
+        if r.insert(format!("{}:{}", s.key, s.nonce), now()).is_some() {
+            bail!("Replay rejected");
+        }
+        Ok(())
+    }
+    pub fn peer(&self, id: &str) -> Result<Device> {
+        self.journal
+            .lock()
+            .unwrap()
+            .peers
+            .get(id)
+            .map(|p| p.device.clone())
+            .context("Unknown paired device")
+    }
+    pub async fn rpc(&self, d: &Device, action: &str, body: Value) -> Result<Value> {
+        let client = {
+            let mut cache = self.clients.lock().unwrap();
+            if let Some(client) = cache.get(&d.fingerprint) {
+                client.clone()
+            } else {
+                let client = security::client(&d.fingerprint)?;
+                cache.insert(d.fingerprint.clone(), client.clone());
+                client
+            }
+        };
+        let signed = Signed::for_peer(&self.signing, &d.id, action, body);
+        let response = client
+            .post(format!("{}/rpc", d.address))
+            .timeout(std::time::Duration::from_secs(if action == "complete" {
+                3600
+            } else if action == "ping" || action == "pairStatus" {
+                2
+            } else {
+                10
+            }))
+            .json(&signed)
+            .send()
+            .await?;
+        let status = response.status();
+        let body: Value = response.json().await?;
+        if !status.is_success() {
+            bail!(
+                "{}",
+                body["error"].as_str().unwrap_or("Peer rejected request")
+            );
+        }
+        Ok(body)
+    }
+    pub async fn finish_pair(&self, p: Pairing) -> Result<Value> {
+        {
+            let j = self.journal.lock().unwrap();
+            let current = j.pairings.get(&p.id).context("Pairing was cancelled")?;
+            if current.committed {
+                return Ok(json!({"paired":true}));
+            }
+            if current.expires < now()
+                && !j
+                    .peers
+                    .get(&p.device.id)
+                    .map(|peer| !peer.confirmed)
+                    .unwrap_or(false)
+            {
+                return Ok(json!({"expired":true}));
+            }
+        }
+        let status = self
+            .rpc(&p.device, "pairStatus", json!({"id":p.id}))
+            .await?;
+        if status["approved"] != true {
+            return Ok(json!({"waiting":true}));
+        }
+        {
+            let mut j = self.journal.lock().unwrap();
+            if !j.pairings.contains_key(&p.id) {
+                bail!("Pairing was cancelled");
+            }
+            j.peers.insert(
+                p.device.id.clone(),
+                Peer {
+                    device: p.device.clone(),
+                    paired_at: now(),
+                    confirmed: false,
+                },
+            );
+        }
+        self.save()?;
+        self.rpc(&p.device, "pairCommit", json!({"id":p.id}))
+            .await?;
+        {
+            let mut j = self.journal.lock().unwrap();
+            if !j.pairings.contains_key(&p.id) {
+                bail!("Pairing was cancelled");
+            }
+            if let Some(p) = j.pairings.get_mut(&p.id) {
+                p.committed = true;
+            }
+            if let Some(peer) = j.peers.get_mut(&p.device.id) {
+                peer.confirmed = true;
+            }
+        }
+        self.save()?;
+        self.event("paired", json!({"device":p.device}));
+        Ok(json!({"paired":true}))
+    }
+    pub async fn command(self: &Arc<Self>, cmd: Value) -> Result<Value> {
+        match cmd["action"].as_str().context("Missing command action")? {
+            "screenReceive" => self.prepare_screen(
+                cmd["peerId"].as_str().context("Missing peer")?,
+                cmd["sessionId"].as_str().context("Missing session")?,
+            ),
+            "screenClose" => {
+                self.close_screen(cmd["sessionId"].as_str().context("Missing session")?);
+                Ok(json!({"ok":true}))
+            }
+            "snapshot" => Ok(self.snapshot()),
+            "setPeerAddress" => {
+                let id = cmd["peerId"].as_str().context("Missing device")?;
+                let address = cmd["address"].as_str().context("Missing address")?;
+                wire::validate_address(address)?;
+                {
+                    let mut j = self.journal.lock().unwrap();
+                    let known =
+                        j.peers.contains_key(id) || j.pairings.values().any(|p| p.device.id == id);
+                    if !known {
+                        bail!("Unknown device");
+                    }
+                    if let Some(p) = j.peers.get_mut(id) {
+                        p.device.address = address.into();
+                    }
+                    for p in j.pairings.values_mut().filter(|p| p.device.id == id) {
+                        p.device.address = address.into();
+                    }
+                }
+                self.save()?;
+                Ok(json!({"ok":true}))
+            }
+            "setAddress" => {
+                let host = cmd["host"].as_str().context("Missing local address")?;
+                let old = reqwest::Url::parse(&self.address.lock().unwrap())?;
+                let address = format!("https://{}:{}", host, old.port().context("Missing port")?);
+                wire::validate_address(&address)?;
+                *self.address.lock().unwrap() = address;
+                Ok(json!({"ok":true}))
+            }
+            "finalizeReceive" => {
+                let id = cmd["id"].as_str().context("Missing transfer")?;
+                {
+                    let mut j = self.journal.lock().unwrap();
+                    let t = j.transfers.get_mut(id).context("Unknown transfer")?;
+                    if t.state != "finalizing" {
+                        bail!("Transfer not awaiting destination save");
+                    }
+                    if let Some(error) = cmd["error"].as_str() {
+                        t.state = "saveFailed".into();
+                        t.error = Some(error.into());
+                    } else {
+                        t.destination = Some(
+                            cmd["destination"]
+                                .as_str()
+                                .context("Missing destination")?
+                                .into(),
+                        );
+                        t.state = "complete".into();
+                        t.bytes_per_second = self.finish_transfer_rate(id, t.size);
+                    }
+                }
+                self.save()?;
+                self.event(
+                    if cmd["error"].is_string() {
+                        "transferError"
+                    } else {
+                        "transferComplete"
+                    },
+                    json!({"id":id,"direction":"receive","error":cmd["error"]}),
+                );
+                Ok(json!({"ok":true}))
+            }
+            "invite" => Ok(json!({"invite":self.invite()})),
+            "pair" => {
+                let d: Device = if let Some(s) = cmd["invite"].as_str() {
+                    serde_json::from_slice(
+                        &URL_SAFE_NO_PAD.decode(
+                            s.trim()
+                                .strip_prefix("lyra://pair/")
+                                .context("Invalid pairing link")?,
+                        )?,
+                    )?
+                } else {
+                    serde_json::from_value(cmd["device"].clone())?
+                };
+                if d.id != digest(&d.key) || d.fingerprint.len() != 64 || d.id == self.device.id {
+                    bail!("Invalid device identity");
+                }
+                wire::validate_address(&d.address)?;
+                let p = Pairing {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    device: d.clone(),
+                    expires: now() + 300,
+                    approved: false,
+                    outbound: true,
+                    committed: false,
+                };
+                self.rpc(
+                    &d,
+                    "pairRequest",
+                    json!({"id":p.id,"device":self.current_device()}),
+                )
+                .await?;
+                self.journal
+                    .lock()
+                    .unwrap()
+                    .pairings
+                    .insert(p.id.clone(), p.clone());
+                self.save()?;
+                Ok(
+                    json!({"id":p.id,"code":security::verification(&self.device.binding(),&d.binding())}),
+                )
+            }
+            "approvePair" => {
+                let id = cmd["id"].as_str().context("Missing pairing ID")?;
+                {
+                    let mut j = self.journal.lock().unwrap();
+                    let p = j.pairings.get_mut(id).context("Pairing expired")?;
+                    if p.outbound || p.expires < now() {
+                        bail!("Invalid pairing state");
+                    }
+                    p.approved = true;
+                }
+                self.save()?;
+                Ok(json!({"ok":true}))
+            }
+            "rejectPair" => {
+                self.journal
+                    .lock()
+                    .unwrap()
+                    .pairings
+                    .remove(cmd["id"].as_str().unwrap_or(""));
+                self.save()?;
+                Ok(json!({"ok":true}))
+            }
+            "unpair" => {
+                let id = cmd["peerId"].as_str().context("Missing device")?;
+                {
+                    let mut j = self.journal.lock().unwrap();
+                    j.peers.remove(id);
+                    j.pairings.retain(|_, p| p.device.id != id);
+                }
+                self.save()?;
+                Ok(json!({"ok":true}))
+            }
+            "setAutoAccept" => {
+                self.journal.lock().unwrap().auto_accept = cmd["enabled"] == true;
+                self.save()?;
+                Ok(json!({"ok":true}))
+            }
+            "send" => {
+                let peer = self.peer(cmd["peerId"].as_str().context("Missing device")?)?;
+                let path = cmd["path"]
+                    .as_str()
+                    .context("Missing native file")?
+                    .to_string();
+                let name = cmd["name"].as_str().map(str::to_string);
+                // Own SAF descriptors before returning to Java; its original
+                // descriptor may be closed as soon as this command completes.
+                let source = transfer::open_source(std::path::Path::new(&path))?;
+                let id = cmd["id"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                if let Some(t) = self.journal.lock().unwrap().transfers.get_mut(&id) {
+                    t.state = "queued".into();
+                    t.error = None;
+                }
+                let e = self.clone();
+                let transfer_id = id.clone();
+                tokio::spawn(async move {
+                    if let Err(error) = e
+                        .send_source(peer, path, name, transfer_id.clone(), source)
+                        .await
+                    {
+                        e.transfer_error(&transfer_id, &format!("{error:#}"));
+                    }
+                });
+                Ok(json!({"id":id}))
+            }
+            "resume" => {
+                let t = self
+                    .journal
+                    .lock()
+                    .unwrap()
+                    .transfers
+                    .get(cmd["id"].as_str().unwrap_or(""))
+                    .cloned()
+                    .context("Unknown transfer")?;
+                Box::pin(self.command(json!({"action":"send","id":t.id,"path":t.source,"name":t.name,"peerId":t.peer_id}))).await
+            }
+            "acceptTransfer" => {
+                let id = cmd["id"].as_str().context("Missing transfer")?;
+                let mut j = self.journal.lock().unwrap();
+                let t = j.transfers.get_mut(id).context("Unknown transfer")?;
+                if t.state == "offered" {
+                    t.state = "accepted".into();
+                }
+                drop(j);
+                self.save()?;
+                Ok(json!({"ok":true}))
+            }
+            "cancel" => {
+                let id = cmd["id"].as_str().context("Missing transfer")?;
+                {
+                    let mut j = self.journal.lock().unwrap();
+                    let t = j.transfers.get_mut(id).context("Unknown transfer")?;
+                    t.state = "cancelled".into();
+                }
+                self.save()?;
+                Ok(json!({"ok":true}))
+            }
+            "signal" => {
+                let d = self.peer(cmd["peerId"].as_str().context("Missing device")?)?;
+                self.rpc(&d, "signal", cmd["message"].clone()).await
+            }
+            _ => bail!("Unknown command"),
+        }
+    }
+    pub fn transfer_error(&self, id: &str, error: &str) {
+        if let Some(t) = self.journal.lock().unwrap().transfers.get_mut(id) {
+            if t.state != "cancelled" {
+                t.state = "paused".into();
+                t.error = Some(error.into());
+            }
+        }
+        let _ = self.save();
+        self.event("transferError", json!({"id":id,"error":error}));
+    }
+}

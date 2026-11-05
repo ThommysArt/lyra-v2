@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/lyra-core"]
+resolver = "2"

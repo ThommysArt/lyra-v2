@@ -1,0 +1,349 @@
+use lyra_core::{
+    model::Config,
+    security::{self, Signed},
+    Engine,
+};
+use serde_json::json;
+use std::sync::Arc;
+async fn engine(d: &tempfile::TempDir, name: &str, key: &str) -> Arc<Engine> {
+    Engine::start(
+        Config {
+            root: d.path().join("state").to_string_lossy().into(),
+            downloads: d.path().join("files").to_string_lossy().into(),
+            name: name.into(),
+            platform: "test".into(),
+            port: 0,
+            advertised_host: Some("127.0.0.1".into()),
+            disable_discovery: true,
+        },
+        key,
+    )
+    .await
+    .unwrap()
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn actual_tls_pair_transfer_restart_and_rejection() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let ka = security::random_key();
+    let kb = security::random_key();
+    let a = engine(&da, "A", &ka).await;
+    let b = engine(&db, "B", &kb).await;
+    assert!(a.rpc(&b.device, "ping", json!({})).await.is_err());
+    let pair = a
+        .command(json!({"action":"pair","invite":b.invite()}))
+        .await
+        .unwrap();
+    let id = pair["id"].as_str().unwrap();
+    let pending = a.journal.lock().unwrap().pairings[id].clone();
+    assert!(a.finish_pair(pending).await.unwrap()["waiting"] == true);
+    b.command(json!({"action":"approvePair","id":id}))
+        .await
+        .unwrap();
+    let p = a.journal.lock().unwrap().pairings[id].clone();
+    a.finish_pair(p).await.unwrap();
+    assert!(a.rpc(&b.device, "ping", json!({})).await.is_ok());
+    let signed = Signed::for_peer(&a.signing, &b.device.id, "ping", json!({}));
+    assert!(b.verify(&signed, "ping", true).is_ok());
+    assert!(b.verify(&signed, "ping", true).is_err());
+    b.command(json!({"action":"setAutoAccept","enabled":true}))
+        .await
+        .unwrap();
+    let source = da.path().join("source.bin");
+    let bytes: Vec<u8> = (0..(10 * 1024 * 1024 + 17))
+        .map(|i| (i % 251) as u8)
+        .collect();
+    std::fs::write(&source, &bytes).unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    a.send_file(
+        b.device.clone(),
+        source.to_string_lossy().into(),
+        Some("received.bin".into()),
+        id.clone(),
+    )
+    .await
+    .unwrap();
+    let t = b.journal.lock().unwrap().transfers[&id].clone();
+    assert_eq!(t.state, "complete");
+    assert_eq!(std::fs::read(t.destination.unwrap()).unwrap(), bytes);
+    assert!(a.rpc(&b.device,"offer",json!({"id":uuid::Uuid::new_v4().to_string(),"name":"../escape","size":1,"hash":"0".repeat(64)})).await.is_err());
+    let original = b.device.id.clone();
+    b.stop();
+    let b2 = engine(&db, "B", &kb).await;
+    assert_eq!(original, b2.device.id);
+    assert!(b2.journal.lock().unwrap().peers.contains_key(&a.device.id));
+    let mut changed = b2.device.clone();
+    changed.fingerprint = "0".repeat(64);
+    assert!(a.rpc(&changed, "ping", json!({})).await.is_err());
+    a.stop();
+    b2.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupted_receive_resumes_from_durable_prefix() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "A", &security::random_key()).await;
+    let key = security::random_key();
+    let b = engine(&db, "B", &key).await;
+    let pair = a
+        .command(json!({"action":"pair","invite":b.invite()}))
+        .await
+        .unwrap();
+    b.command(json!({"action":"approvePair","id":pair["id"]}))
+        .await
+        .unwrap();
+    let p = a.journal.lock().unwrap().pairings[pair["id"].as_str().unwrap()].clone();
+    a.finish_pair(p).await.unwrap();
+    b.command(json!({"action":"setAutoAccept","enabled":true}))
+        .await
+        .unwrap();
+    let bytes = vec![137u8; 5 * 1024 * 1024];
+    let hash = security::digest(&bytes);
+    let id = uuid::Uuid::new_v4().to_string();
+    a.rpc(
+        &b.device,
+        "offer",
+        json!({"id":id,"name":"resume.bin","size":bytes.len(),"hash":hash}),
+    )
+    .await
+    .unwrap();
+    b.receive_chunk(&a.device.id, &id, 0, &bytes[..1024 * 1024])
+        .await
+        .unwrap();
+    b.stop();
+    let b = engine(&db, "B", &key).await;
+    assert_eq!(b.journal.lock().unwrap().transfers[&id].offset, 1024 * 1024);
+    let path = da.path().join("source");
+    std::fs::write(&path, &bytes).unwrap();
+    a.send_file(
+        b.device.clone(),
+        path.to_string_lossy().into(),
+        Some("resume.bin".into()),
+        id.clone(),
+    )
+    .await
+    .unwrap();
+    let dest = b.journal.lock().unwrap().transfers[&id]
+        .destination
+        .clone()
+        .unwrap();
+    assert_eq!(std::fs::read(dest).unwrap(), bytes);
+    // Revocation invalidates old pairing transactions as well as the peer record.
+    b.command(json!({"action":"unpair","peerId":a.device.id}))
+        .await
+        .unwrap();
+    assert!(a
+        .rpc(&b.device, "pairCommit", json!({"id":pair["id"]}))
+        .await
+        .is_err());
+    assert!(!b.journal.lock().unwrap().peers.contains_key(&a.device.id));
+    a.stop();
+    b.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn android_completion_waits_for_platform_destination() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "A", &security::random_key()).await;
+    let b = Engine::start(
+        Config {
+            root: db.path().join("state").to_string_lossy().into(),
+            downloads: db.path().join("files").to_string_lossy().into(),
+            name: "Android save contract".into(),
+            platform: "android".into(),
+            port: 0,
+            advertised_host: Some("127.0.0.1".into()),
+            disable_discovery: true,
+        },
+        &security::random_key(),
+    )
+    .await
+    .unwrap();
+    let pair = a
+        .command(json!({"action":"pair","invite":b.invite()}))
+        .await
+        .unwrap();
+    b.command(json!({"action":"approvePair","id":pair["id"]}))
+        .await
+        .unwrap();
+    let p = a.journal.lock().unwrap().pairings[pair["id"].as_str().unwrap()].clone();
+    a.finish_pair(p).await.unwrap();
+    b.command(json!({"action":"setAutoAccept","enabled":true}))
+        .await
+        .unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    a.rpc(
+        &b.device,
+        "offer",
+        json!({"id":id,"name":"empty.bin","size":0,"hash":security::digest([])}),
+    )
+    .await
+    .unwrap();
+    let sender = a.clone();
+    let remote = b.device.clone();
+    let tid = id.clone();
+    let task =
+        tokio::spawn(async move { sender.rpc(&remote, "complete", json!({"id":tid})).await });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!task.is_finished());
+    assert_eq!(b.journal.lock().unwrap().transfers[&id].state, "finalizing");
+    let staging = b.journal.lock().unwrap().transfers[&id]
+        .destination
+        .clone()
+        .unwrap();
+    assert!(staging.ends_with(".part"));
+    assert!(std::path::Path::new(&staging).exists());
+    b.command(json!({"action":"finalizeReceive","id":id,"destination":"content://downloads/test"}))
+        .await
+        .unwrap();
+    assert!(task.await.unwrap().is_ok());
+    a.stop();
+    b.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn repeated_pair_restart_and_duplicate_commit_preserve_identity() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "A", &security::random_key()).await;
+    let kb = security::random_key();
+    let mut b = engine(&db, "B", &kb).await;
+    let identity = b.device.id.clone();
+    for _ in 0..100 {
+        let pair = a
+            .command(json!({"action":"pair","invite":b.invite()}))
+            .await
+            .unwrap();
+        let id = pair["id"].as_str().unwrap();
+        let p = a.journal.lock().unwrap().pairings[id].clone();
+        b.command(json!({"action":"approvePair","id":id}))
+            .await
+            .unwrap();
+        a.finish_pair(p.clone()).await.unwrap();
+        // The receiver can commit and restart before its acknowledgement reaches the sender.
+        b.stop();
+        b = engine(&db, "B", &kb).await;
+        assert_eq!(b.device.id, identity);
+        assert!(b.journal.lock().unwrap().peers[&a.device.id].confirmed);
+        a.rpc(&b.device, "pairCommit", json!({"id":id}))
+            .await
+            .unwrap();
+        a.command(json!({"action":"unpair","peerId":b.device.id}))
+            .await
+            .unwrap();
+        b.command(json!({"action":"unpair","peerId":a.device.id}))
+            .await
+            .unwrap();
+        assert!(a.finish_pair(p).await.is_err());
+        assert!(a.journal.lock().unwrap().peers.is_empty());
+    }
+    a.stop();
+    b.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_viewer_capabilities_require_pairing_and_are_single_use() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "sender", &security::random_key()).await;
+    let b = engine(&db, "viewer", &security::random_key()).await;
+    let session = uuid::Uuid::new_v4().to_string();
+    assert!(b.prepare_screen(&a.device.id, &session).is_err());
+    let request = a
+        .command(json!({"action":"pair","invite":b.invite()}))
+        .await
+        .unwrap();
+    b.command(json!({"action":"approvePair","id":request["id"]}))
+        .await
+        .unwrap();
+    for _ in 0..100 {
+        if b.journal
+            .lock()
+            .unwrap()
+            .peers
+            .get(&a.device.id)
+            .is_some_and(|p| p.confirmed)
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let target = b.prepare_screen(&a.device.id, &session).unwrap();
+    let client = security::client(&b.device.fingerprint).unwrap();
+    let invalid = format!("{}/screen-view/invalid", b.current_device().address);
+    assert_eq!(client.get(invalid).send().await.unwrap().status(), 403);
+    let view = target["viewUrl"].as_str().unwrap();
+    let first = client.get(view).send().await.unwrap();
+    assert!(first.status().is_success());
+    assert_eq!(client.get(view).send().await.unwrap().status(), 403);
+    b.close_screen(&session);
+    drop(first);
+    assert_eq!(
+        client
+            .post(target["url"].as_str().unwrap())
+            .body("frame")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    a.stop();
+    b.stop();
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn owns_granted_source_before_returning_to_the_platform() {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "source", &security::random_key()).await;
+    let b = engine(&db, "destination", &security::random_key()).await;
+    let request = a
+        .command(json!({"action":"pair","invite":b.invite()}))
+        .await
+        .unwrap();
+    let id = request["id"].as_str().unwrap();
+    b.command(json!({"action":"approvePair","id":id}))
+        .await
+        .unwrap();
+    let pair = a.journal.lock().unwrap().pairings[id].clone();
+    a.finish_pair(pair).await.unwrap();
+    b.command(json!({"action":"setAutoAccept","enabled":true}))
+        .await
+        .unwrap();
+    let mut source = tempfile::tempfile().unwrap();
+    let bytes = vec![0x5a; 1024 * 1024];
+    source.write_all(&bytes).unwrap();
+    let path = format!("/proc/self/fd/{}", source.as_raw_fd());
+    let sent = a
+        .command(json!({"action":"send","peerId":b.device.id,"path":path,"name":"granted.bin"}))
+        .await
+        .unwrap();
+    drop(source);
+    let id = sent["id"].as_str().unwrap();
+    for _ in 0..200 {
+        if a.journal
+            .lock()
+            .unwrap()
+            .transfers
+            .get(id)
+            .is_some_and(|t| t.state == "complete")
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(a.journal.lock().unwrap().transfers[id].state, "complete");
+    let destination = b.journal.lock().unwrap().transfers[id]
+        .destination
+        .clone()
+        .unwrap();
+    assert_eq!(std::fs::read(destination).unwrap(), bytes);
+    a.stop();
+    b.stop();
+}

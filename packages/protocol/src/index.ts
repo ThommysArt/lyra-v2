@@ -1,0 +1,78 @@
+export interface Device {
+	id: string;
+	name: string;
+	key: string;
+	fingerprint: string;
+	address: string;
+	platform: string;
+}
+export interface Pairing {
+	id: string;
+	device: Device;
+	outbound: boolean;
+	approved: boolean;
+	code: string;
+}
+export interface Transfer {
+	id: string;
+	peerId: string;
+	name: string;
+	size: number;
+	hash: string;
+	offset: number;
+	state: string;
+	direction: "send" | "receive";
+	source?: string;
+	destination?: string;
+	error?: string;
+	startedAt: number;
+	bytesPerSecond?: number;
+}
+export interface EngineEvent {
+	seq: number;
+	kind: string;
+	data: Record<string, unknown>;
+}
+export interface Snapshot {
+	protocol: number;
+	device: Device;
+	invite: string;
+	peers: { device: Device; online: boolean; confirmed: boolean }[];
+	nearby: Device[];
+	pairings: Pairing[];
+	transfers: Transfer[];
+	autoAccept: boolean;
+	events: EngineEvent[];
+}
+export type Command = Record<string, unknown> & { action: string };
+export function bytes(value: number): string {
+	if (value < 1024) return `${value} B`;
+	const units = ["KB", "MB", "GB", "TB"];
+	let n = value / 1024,
+		i = 0;
+	while (n >= 1024 && i < units.length - 1) {
+		n /= 1024;
+		i++;
+	}
+	return `${n.toFixed(n < 10 ? 1 : 0)} ${units[i]}`;
+}
+
+export function orderedTransfers(transfers: Transfer[]): Transfer[] {
+	const rank = (t: Transfer) =>
+		t.direction === "receive" && t.state === "offered"
+			? 0
+			: ["complete", "cancelled"].includes(t.state)
+				? 2
+				: 1;
+	return [...transfers].sort(
+		(a, b) =>
+			rank(a) - rank(b) ||
+			b.startedAt - a.startedAt ||
+			b.id.localeCompare(a.id),
+	);
+}
+export function transferSpeed(t: Transfer): string {
+	const rate = Math.max(0, t.bytesPerSecond ?? 0);
+	if (["sending", "receiving"].includes(t.state)) return `${bytes(rate)}/s`;
+	return t.state === "complete" && rate > 0 ? `Avg ${bytes(rate)}/s` : "";
+}

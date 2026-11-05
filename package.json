@@ -18,7 +18,24 @@
     "dev:native": "vp run --filter native dev",
     "dev:web": "vp run --filter web dev",
     "env:generate": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/native/",
-    "postinstall": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/native/"
+    "postinstall": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/native/",
+    "engine:build": "cargo build --release -j 2",
+    "engine:test": "cargo test -j 2",
+    "dev:desktop": "cargo build -j 2 && pnpm --filter desktop dev",
+    "build:desktop": "bash scripts/build-desktop.sh",
+    "install:desktop": "node scripts/install-desktop.mjs --verify",
+    "test:interop": "node scripts/interop.mjs",
+    "test:screen": "tsx --test packages/protocol/src/screen.test.ts",
+    "test:transfers": "tsx --test packages/protocol/src/transfers.test.ts",
+    "test:native-ui": "node scripts/check-native-text.mjs",
+    "test:desktop": "node scripts/desktop-smoke.mjs",
+    "test:media": "node scripts/screen-smoke.mjs",
+    "test:native-video": "node scripts/native-screen-smoke.mjs",
+    "test:android": "node scripts/android-interop.mjs",
+    "release:set": "node scripts/release.mjs set",
+    "release:prepare": "node scripts/release.mjs prepare",
+    "release:collect": "node scripts/release.mjs collect",
+    "icons:generate": "node scripts/generate-brand.mjs"
   },
   "dependencies": {
     "zod": "catalog:"
@@ -26,8 +43,13 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.2",
     "@lyra-v2/config": "workspace:*",
+    "@playwright/test": "^1.64.1",
+    "@resvg/resvg-js": "^2.6.2",
     "@types/node": "catalog:",
+    "@zxing/library": "^0.23.0",
+    "png-to-ico": "^3.0.2",
     "rolldown": "1.2.15",
+    "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "varlock": "catalog:",
     "vite-plus": "1.4.0"

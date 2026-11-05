@@ -1,0 +1,596 @@
+use crate::{
+    model::*,
+    security::{self, digest, now, Signed},
+    storage, Engine, CHUNK,
+};
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tokio::{
+    fs::{self, File, OpenOptions},
+    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
+};
+
+pub(crate) fn open_source(path: &Path) -> Result<std::fs::File> {
+    #[cfg(unix)]
+    if let Some(fd) = path
+        .to_str()
+        .and_then(|p| p.strip_prefix("/proc/self/fd/"))
+        .and_then(|p| p.parse::<i32>().ok())
+    {
+        use std::os::fd::{BorrowedFd, FromRawFd, IntoRawFd};
+        if fd < 0 {
+            bail!("Invalid source descriptor");
+        }
+        // SAF grants access to the descriptor, not to reopening its backing inode.
+        let owned = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?;
+        return Ok(unsafe { std::fs::File::from_raw_fd(owned.into_raw_fd()) });
+    }
+    Ok(std::fs::File::open(path)?)
+}
+fn hash_file(path: &Path) -> Result<(u64, String)> {
+    hash_reader(std::fs::File::open(path)?)
+}
+fn hash_reader(mut f: std::fs::File) -> Result<(u64, String)> {
+    use std::io::{Seek, SeekFrom};
+    f.seek(SeekFrom::Start(0))?;
+    let mut h = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut b = vec![0; 1024 * 1024];
+    let mut size = 0;
+    loop {
+        let n = f.read(&mut b)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&b[..n]);
+        size += n as u64;
+    }
+    Ok((size, hex::encode(h.finish().as_ref())))
+}
+impl Engine {
+    fn partial(&self, id: &str) -> Result<PathBuf> {
+        uuid::Uuid::parse_str(id)?;
+        Ok(PathBuf::from(&self.config.downloads).join(format!(".lyra-{id}.part")))
+    }
+    pub async fn send_file(
+        self: &Arc<Self>,
+        peer: Device,
+        path: String,
+        name: Option<String>,
+        id: String,
+    ) -> Result<()> {
+        let source =
+            open_source(Path::new(&path)).context("Cannot read the selected source file")?;
+        self.send_source(peer, path, name, id, source).await
+    }
+    pub(crate) async fn send_source(
+        self: &Arc<Self>,
+        peer: Device,
+        path: String,
+        name: Option<String>,
+        id: String,
+        source: std::fs::File,
+    ) -> Result<()> {
+        let p = PathBuf::from(&path);
+        let name = storage::safe_name(&name.unwrap_or_else(|| {
+            p.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string()
+        }))?;
+        {
+            let mut j = self.journal.lock().unwrap();
+            if !j.transfers.contains_key(&id) {
+                j.transfers.insert(
+                    id.clone(),
+                    Transfer {
+                        id: id.clone(),
+                        peer_id: peer.id.clone(),
+                        name: name.clone(),
+                        size: source.metadata()?.len(),
+                        hash: String::new(),
+                        offset: 0,
+                        state: "queued".into(),
+                        direction: "send".into(),
+                        source: Some(path.clone()),
+                        destination: None,
+                        error: None,
+                        started_at: now(),
+                        bytes_per_second: 0.0,
+                    },
+                );
+            }
+        }
+        self.save()?;
+        let _slot = self.send_slots.clone().acquire_owned().await?;
+        self.check_cancel(&id)?;
+        let hash_source = source.try_clone()?;
+        let (size, hash) = tokio::task::spawn_blocking(move || hash_reader(hash_source)).await??;
+        self.check_cancel(&id)?;
+        {
+            let mut j = self.journal.lock().unwrap();
+            if let Some(old) = j.transfers.get(&id) {
+                if (!old.hash.is_empty() && (old.hash != hash || old.size != size))
+                    || old.peer_id != peer.id
+                {
+                    bail!("Source changed; start a new transfer");
+                }
+            }
+            j.transfers.insert(
+                id.clone(),
+                Transfer {
+                    id: id.clone(),
+                    peer_id: peer.id.clone(),
+                    name: name.clone(),
+                    size,
+                    hash: hash.clone(),
+                    offset: 0,
+                    state: "offering".into(),
+                    direction: "send".into(),
+                    source: Some(path),
+                    destination: None,
+                    error: None,
+                    started_at: now(),
+                    bytes_per_second: 0.0,
+                },
+            );
+        }
+        self.save()?;
+        let mut remote = self
+            .rpc(
+                &peer,
+                "offer",
+                json!({"id":id,"name":name,"size":size,"hash":hash}),
+            )
+            .await?;
+        for _ in 0..600 {
+            if remote["state"] != "offered" {
+                break;
+            }
+            self.check_cancel(&id)?;
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            remote = self.rpc(&peer, "status", json!({"id":id})).await?;
+        }
+        if remote["state"] == "cancelled" || remote["state"] == "offered" {
+            bail!("Transfer declined or acceptance timed out");
+        }
+        let mut offset = remote["offset"]
+            .as_u64()
+            .context("Invalid receiver checkpoint")?;
+        if offset > size {
+            bail!("Invalid resume offset");
+        }
+        let mut file = File::from_std(source);
+        file.seek(std::io::SeekFrom::Start(offset)).await?;
+        let client = self
+            .clients
+            .lock()
+            .unwrap()
+            .get(&peer.fingerprint)
+            .cloned()
+            .map(Ok)
+            .unwrap_or_else(|| security::client(&peer.fingerprint))?;
+        let data_started = std::time::Instant::now();
+        let starting_offset = offset;
+        let chunk_size = remote["maxChunkSize"]
+            .as_u64()
+            .unwrap_or(4 * 1024 * 1024)
+            .min(CHUNK as u64)
+            .max(1) as usize;
+        let mut saved_at = std::time::Instant::now();
+        // Prepare exactly one chunk ahead while the previous chunk is crossing
+        // the network. Reserve capacity before allocating to bound memory.
+        let (prepared, mut chunks) = tokio::sync::mpsc::channel::<Result<(Vec<u8>, String)>>(1);
+        tokio::spawn(async move {
+            let mut position = starting_offset;
+            while position < size {
+                let Ok(permit) = prepared.reserve().await else {
+                    return;
+                };
+                let want = chunk_size.min((size - position) as usize);
+                let mut buffer = vec![0; want];
+                if let Err(error) = file.read_exact(&mut buffer).await {
+                    permit.send(Err(error.into()));
+                    return;
+                }
+                let hash = digest(&buffer);
+                permit.send(Ok((buffer, hash)));
+                position += want as u64;
+            }
+        });
+        while offset < size {
+            self.check_cancel(&id)?;
+            let want = chunk_size.min((size - offset) as usize);
+            let (buffer, hash) = chunks.recv().await.context("Source reader stopped")??;
+            let auth = Signed::for_peer(
+                &self.signing,
+                &peer.id,
+                "chunk",
+                json!({"id":id,"offset":offset,"hash":hash}),
+            );
+            let response = client
+                .put(format!("{}/chunk/{}/{}", peer.address, id, offset))
+                .header("x-lyra-auth", security::encode(serde_json::to_vec(&auth)?))
+                .body(buffer)
+                .send()
+                .await?;
+            let status = response.status();
+            let result: Value = response.json().await?;
+            if !status.is_success() {
+                bail!(
+                    "{}",
+                    result["error"].as_str().unwrap_or("Receiver write failed")
+                );
+            }
+            let checkpoint = result["offset"]
+                .as_u64()
+                .context("Missing receiver checkpoint")?;
+            if checkpoint != offset + want as u64 {
+                bail!("Invalid receiver checkpoint");
+            }
+            offset = checkpoint;
+            {
+                let mut j = self.journal.lock().unwrap();
+                let t = j.transfers.get_mut(&id).unwrap();
+                t.offset = offset;
+                t.state = "sending".into();
+            }
+            // Receiver offsets are authoritative on resume. Sender progress need
+            // not force a second durable journal transaction for every packet.
+            if saved_at.elapsed() >= std::time::Duration::from_secs(1) {
+                self.save()?;
+                saved_at = std::time::Instant::now();
+            }
+        }
+        self.rpc(&peer, "complete", json!({"id":id})).await?;
+        {
+            let mut j = self.journal.lock().unwrap();
+            let t = j.transfers.get_mut(&id).unwrap();
+            t.offset = size;
+            t.bytes_per_second = size.saturating_sub(starting_offset) as f64
+                / data_started.elapsed().as_secs_f64().max(0.000001);
+            t.state = "complete".into();
+        }
+        self.save()?;
+        self.event(
+            "transferComplete",
+            json!({"id":id,"direction":"send","name":name}),
+        );
+        Ok(())
+    }
+    fn check_cancel(&self, id: &str) -> Result<()> {
+        if *self.shutdown.borrow() {
+            bail!("Background availability was stopped");
+        }
+        if self
+            .journal
+            .lock()
+            .unwrap()
+            .transfers
+            .get(id)
+            .map(|t| t.state == "cancelled")
+            .unwrap_or(true)
+        {
+            bail!("Transfer cancelled");
+        }
+        Ok(())
+    }
+    pub async fn receive_offer(&self, peer: &str, v: Value) -> Result<Value> {
+        let id = v["id"].as_str().context("Missing transfer ID")?.to_string();
+        let part = self.partial(&id)?;
+        let name = storage::safe_name(v["name"].as_str().context("Missing filename")?)?;
+        let size = v["size"].as_u64().context("Missing file size")?;
+        let hash = v["hash"].as_str().context("Missing digest")?.to_string();
+        if hash.len() != 64 || hex::decode(&hash).is_err() {
+            bail!("Invalid digest");
+        }
+        if let Some(t) = self.journal.lock().unwrap().transfers.get(&id).cloned() {
+            if t.peer_id != peer || t.hash != hash || t.size != size || t.direction != "receive" {
+                bail!("Transfer identity mismatch");
+            }
+            let mut value = serde_json::to_value(t)?;
+            value["maxChunkSize"] = json!(CHUNK);
+            return Ok(value);
+        }
+        let t = {
+            let j = self.journal.lock().unwrap();
+            if j.transfers
+                .values()
+                .filter(|t| {
+                    t.direction == "receive" && t.state != "complete" && t.state != "cancelled"
+                })
+                .count()
+                >= 32
+            {
+                bail!("Too many pending transfers");
+            }
+            Transfer {
+                id: id.clone(),
+                peer_id: peer.into(),
+                name: name.clone(),
+                size,
+                hash,
+                offset: 0,
+                state: if j.auto_accept { "accepted" } else { "offered" }.into(),
+                direction: "receive".into(),
+                source: None,
+                destination: None,
+                error: None,
+                started_at: now(),
+                bytes_per_second: 0.0,
+            }
+        };
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(part)
+            .await?
+            .sync_all()
+            .await?;
+        self.journal
+            .lock()
+            .unwrap()
+            .transfers
+            .insert(id.clone(), t.clone());
+        self.save()?;
+        self.event("transferOffer", json!({"id":id,"name":name,"size":size}));
+        {
+            let mut value = serde_json::to_value(t)?;
+            value["maxChunkSize"] = json!(CHUNK);
+            Ok(value)
+        }
+    }
+    pub async fn receive_chunk(
+        &self,
+        peer: &str,
+        id: &str,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<Value> {
+        if bytes.is_empty() || bytes.len() > CHUNK {
+            bail!("Invalid chunk size");
+        }
+        let lock = {
+            self.receiving
+                .lock()
+                .unwrap()
+                .entry(id.into())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        };
+        let _guard = lock.lock().await;
+        let t = self
+            .journal
+            .lock()
+            .unwrap()
+            .transfers
+            .get(id)
+            .cloned()
+            .context("Unknown transfer")?;
+        if t.peer_id != peer
+            || t.direction != "receive"
+            || !matches!(t.state.as_str(), "accepted" | "receiving")
+        {
+            bail!("Transfer not accepted");
+        }
+        if offset != t.offset
+            || offset
+                .checked_add(bytes.len() as u64)
+                .filter(|n| *n <= t.size)
+                .is_none()
+        {
+            bail!("Incorrect chunk offset");
+        }
+        self.transfer_started
+            .lock()
+            .unwrap()
+            .entry(id.into())
+            .or_insert((offset, std::time::Instant::now()));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .open(self.partial(id)?)
+            .await?;
+        file.set_len(offset).await?;
+        file.seek(std::io::SeekFrom::Start(offset)).await?;
+        file.write_all(bytes).await?;
+        file.sync_data().await?;
+        let offset = offset + bytes.len() as u64;
+        {
+            let mut j = self.journal.lock().unwrap();
+            let t = j.transfers.get_mut(id).unwrap();
+            if t.state == "cancelled" {
+                bail!("Transfer cancelled");
+            }
+            t.offset = offset;
+            t.state = "receiving".into();
+        }
+        self.save()?;
+        Ok(json!({"offset":offset}))
+    }
+    pub async fn complete_receive(&self, peer: &str, id: &str) -> Result<Value> {
+        let lock = {
+            self.receiving
+                .lock()
+                .unwrap()
+                .entry(id.into())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        };
+        let _guard = lock.lock().await;
+        let t = self
+            .journal
+            .lock()
+            .unwrap()
+            .transfers
+            .get(id)
+            .cloned()
+            .context("Unknown transfer")?;
+        if t.peer_id != peer || t.direction != "receive" {
+            bail!("Transfer owner mismatch");
+        }
+        if t.state == "complete" {
+            return Ok(json!({"ok":true,"destination":t.destination}));
+        }
+        if t.state == "cancelled" || t.offset != t.size {
+            bail!("Transfer is not complete");
+        }
+        if t.state == "saveFailed" {
+            self.journal
+                .lock()
+                .unwrap()
+                .transfers
+                .get_mut(id)
+                .unwrap()
+                .state = "finalizing".into();
+            self.save()?;
+        }
+        if t.state == "finalizing" || t.state == "saveFailed" {
+            return self.await_final_save(id).await;
+        }
+        let partial = self.partial(id)?;
+        let path = if partial.exists() {
+            partial
+        } else {
+            t.destination
+                .as_ref()
+                .map(PathBuf::from)
+                .filter(|p| p.exists())
+                .context("Transfer data is missing")?
+        };
+        let hp = path.clone();
+        let (size, hash) = tokio::task::spawn_blocking(move || hash_file(&hp)).await??;
+        if size != t.size || hash != t.hash {
+            bail!("File integrity verification failed");
+        }
+        self.check_cancel(id)?;
+        if self.config.platform == "android" {
+            // Android app storage may forbid hard links. The verified staging
+            // file stays private until the platform publishes it to Downloads.
+            #[cfg(unix)]
+            {
+                let parent = PathBuf::from(&self.config.downloads);
+                tokio::task::spawn_blocking(move || std::fs::File::open(parent)?.sync_all())
+                    .await??;
+            }
+            {
+                let mut j = self.journal.lock().unwrap();
+                let t = j.transfers.get_mut(id).unwrap();
+                t.state = "finalizing".into();
+                t.destination = Some(path.to_string_lossy().into());
+            }
+            self.save()?;
+            return self.await_final_save(id).await;
+        }
+        let dest = if let Some(existing) = &t.destination {
+            PathBuf::from(existing)
+        } else {
+            storage::destination(Path::new(&self.config.downloads), &t.name, id)?
+        };
+        {
+            let mut j = self.journal.lock().unwrap();
+            j.transfers.get_mut(id).unwrap().destination = Some(dest.to_string_lossy().into());
+        }
+        self.save()?;
+        // Create a hard link without replacing any existing file. Same directory keeps this atomic.
+        if path != dest {
+            if !dest.exists() {
+                fs::hard_link(&path, &dest)
+                    .await
+                    .context("Cannot finalize destination file")?;
+            } else {
+                let check = dest.clone();
+                let (n, h) = tokio::task::spawn_blocking(move || hash_file(&check)).await??;
+                if n != t.size || h != t.hash {
+                    bail!("Destination collision");
+                }
+            }
+        }
+        #[cfg(unix)]
+        {
+            let parent = PathBuf::from(&self.config.downloads);
+            tokio::task::spawn_blocking(move || std::fs::File::open(parent)?.sync_all()).await??;
+        }
+        {
+            let mut j = self.journal.lock().unwrap();
+            let t = j.transfers.get_mut(id).unwrap();
+            t.bytes_per_second = self.finish_transfer_rate(id, t.size);
+            t.state = if self.config.platform == "android" {
+                "finalizing"
+            } else {
+                "complete"
+            }
+            .into();
+            t.destination = Some(dest.to_string_lossy().into());
+        }
+        self.save()?;
+        if path != dest {
+            fs::remove_file(&path).await?;
+        }
+        if self.config.platform == "android" {
+            return self.await_final_save(id).await;
+        }
+        self.event(
+            "transferComplete",
+            json!({"id":id,"name":t.name,"direction":"receive"}),
+        );
+        Ok(json!({"ok":true,"destination":dest}))
+    }
+    pub(crate) fn finish_transfer_rate(&self, id: &str, size: u64) -> f64 {
+        self.transfer_started
+            .lock()
+            .unwrap()
+            .remove(id)
+            .map(|(offset, start)| {
+                size.saturating_sub(offset) as f64 / start.elapsed().as_secs_f64().max(0.000001)
+            })
+            .unwrap_or(0.0)
+    }
+
+    async fn await_final_save(&self, id: &str) -> Result<Value> {
+        for _ in 0..3600 {
+            let t = self
+                .journal
+                .lock()
+                .unwrap()
+                .transfers
+                .get(id)
+                .cloned()
+                .context("Missing transfer")?;
+            if t.state == "complete" {
+                return Ok(json!({"ok":true,"destination":t.destination}));
+            }
+            if t.state != "finalizing" {
+                bail!(
+                    "{}",
+                    t.error.unwrap_or_else(|| "Saving was interrupted".into())
+                );
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        bail!("Destination save timed out")
+    }
+}
+
+#[cfg(all(test, unix))]
+mod source_tests {
+    use super::*;
+    use std::os::fd::AsRawFd;
+    #[test]
+    fn reads_a_granted_descriptor_without_reopening_its_inode() {
+        let mut source = tempfile::tempfile().unwrap();
+        use std::io::{Seek, SeekFrom, Write};
+        source.write_all(b"descriptor grant").unwrap();
+        let path = PathBuf::from(format!("/proc/self/fd/{}", source.as_raw_fd()));
+        source.seek(SeekFrom::Start(3)).unwrap();
+        let mut duplicate = open_source(&path).unwrap();
+        assert_eq!(duplicate.stream_position().unwrap(), 3);
+        drop(source);
+        let (size, hash) = hash_reader(duplicate).unwrap();
+        assert_eq!(size, 16);
+        assert_eq!(hash, digest(b"descriptor grant"));
+    }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@lyra-v2/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts",
+    "./screen": "./src/screen.ts",
+    "./qr": "./src/qr.ts"
+  },
+  "dependencies": {
+    "qrcode-generator": "^2.0.4"
+  }
+}

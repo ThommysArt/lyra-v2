@@ -2,15 +2,18 @@ packages:
   - apps/*
   - packages/*
 allowBuilds:
+  electron: true
   esbuild: true
-overrides:
-  vite@*: npm:@voidzero-dev/vite-plus-core@1.4.0
 catalog:
-  zod: ^4.5.4
   "@types/node": ^26.4.1
-  varlock: 1.23.0
+  "@types/react-dom": ^19.2.7
   lucide-react: ^1.41.0
   next-themes: ^0.4.6
   sonner: ^2.0.8
-  "@types/react-dom": ^19.2.7
   tailwindcss: ^4.3.3
+  varlock: 1.23.0
+  zod: ^4.5.4
+overrides:
+  vite@*: npm:@voidzero-dev/vite-plus-core@1.4.0
+patchedDependencies:
+  react-native-webrtc: patches/react-native-webrtc.patch
