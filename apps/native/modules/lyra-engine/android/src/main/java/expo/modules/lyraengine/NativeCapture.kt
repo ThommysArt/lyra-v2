@@ -67,6 +67,7 @@ class LyraCaptureService:Service(){
  @Volatile private var connection:java.net.Socket?=null
  @Volatile private var writingSince=0L
  @Volatile private var closing=false
+ private var wifiLock:android.net.wifi.WifiManager.WifiLock?=null
  private var projection:MediaProjection?=null
  private var display:VirtualDisplay?=null
  private var codec:MediaCodec?=null
@@ -85,6 +86,7 @@ class LyraCaptureService:Service(){
   val open=packageManager.getLaunchIntentForPackage(packageName)
   val notification=Notification.Builder(this,"lyra-capture").setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("Sharing your screen").setContentText("Stop from Lyra or the screen-sharing indicator").setOngoing(true).setContentIntent(PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE)).build()
   startForeground(7302,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+  try{wifiLock=(applicationContext.getSystemService(WIFI_SERVICE) as android.net.wifi.WifiManager).createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY,"Lyra screen latency").apply{setReferenceCounted(false);acquire()}}catch(_:Exception){}
   val result=intent.getIntExtra("result",Activity.RESULT_CANCELED)
   @Suppress("DEPRECATION") val data=intent.getParcelableExtra<Intent>("data")
   if(data==null){NativeCapture.fail("Screen capture permission is missing",ownSession);stopSelf();return START_NOT_STICKY}
@@ -112,7 +114,9 @@ class LyraCaptureService:Service(){
   val scale=minOf(1.0,1920.0/maxOf(sourceWidth,sourceHeight));val aw=caps.videoCapabilities!!.widthAlignment;val ah=caps.videoCapabilities!!.heightAlignment
   val width=maxOf(aw,(sourceWidth*scale).toInt()/aw*aw);val height=maxOf(ah,(sourceHeight*scale).toInt()/ah*ah)
   NativeCapture.format(ownSession,width,height,next.name)
+  val baseline=caps.profileLevels.map{it.profile}.let{profiles->when {profiles.contains(MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedBaseline)->MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedBaseline;profiles.contains(MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)->MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline;else->null}}
   val format=MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,width,height).apply{
+   baseline?.let{setInteger(MediaFormat.KEY_PROFILE,it)}
    setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);setInteger(MediaFormat.KEY_BIT_RATE,12_000_000);setInteger(MediaFormat.KEY_FRAME_RATE,30);setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,30f);setFloat(MediaFormat.KEY_I_FRAME_INTERVAL,0.5f);setInteger(MediaFormat.KEY_LATENCY,0);setInteger(MediaFormat.KEY_PRIORITY,0);setInteger(MediaFormat.KEY_MAX_B_FRAMES,0)
    if(caps.encoderCapabilities?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)==true)setInteger(MediaFormat.KEY_BITRATE_MODE,MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
   }
@@ -151,5 +155,5 @@ class LyraCaptureService:Service(){
 
   }catch(e:Exception){if(!closing)NativeCapture.fail("Native screen connection failed: ${e.javaClass.simpleName}",ownSession);stopSelf()}finally{connection?.close();connection=null}
  }
- override fun onDestroy(){closing=true;NativeCapture.ended(ownSession);handler.post{display?.release();display=null;codec?.let{try{it.stop()}catch(_:Exception){};try{it.release()}catch(_:Exception){}};codec=null;surface?.release();try{projection?.stop()}catch(_:Exception){};projection=null;queue.clear();connection?.close();worker.quitSafely()};super.onDestroy()}
+ override fun onDestroy(){closing=true;try{wifiLock?.let{if(it.isHeld)it.release()}}catch(_:Exception){};wifiLock=null;NativeCapture.ended(ownSession);handler.post{display?.release();display=null;codec?.let{try{it.stop()}catch(_:Exception){};try{it.release()}catch(_:Exception){}};codec=null;surface?.release();try{projection?.stop()}catch(_:Exception){};projection=null;queue.clear();connection?.close();worker.quitSafely()};super.onDestroy()}
 }

@@ -52,6 +52,19 @@ fn hash_reader(mut f: std::fs::File) -> Result<(u64, String)> {
     Ok((size, hex::encode(h.finish().as_ref())))
 }
 impl Engine {
+    pub(crate) fn record_metrics(&self, id: &str, values: &[(&str, f64)]) {
+        if let Some(t) = self.journal.lock().unwrap().transfers.get_mut(id) {
+            for (key, value) in values {
+                let slot = t.metrics.entry((*key).into()).or_default();
+                if key.starts_with("max") {
+                    *slot = slot.max(*value);
+                } else {
+                    *slot += value;
+                }
+            }
+        }
+    }
+
     fn partial(&self, id: &str) -> Result<PathBuf> {
         uuid::Uuid::parse_str(id)?;
         Ok(PathBuf::from(&self.download_dir()).join(format!(".lyra-{id}.part")))
@@ -101,6 +114,7 @@ impl Engine {
                         error: None,
                         started_at: now(),
                         bytes_per_second: 0.0,
+                        metrics: Default::default(),
                     },
                 );
             }
@@ -108,6 +122,7 @@ impl Engine {
         self.save()?;
         let _slot = self.send_slots.clone().acquire_owned().await?;
         self.check_cancel(&id)?;
+        let initial_hash_started = std::time::Instant::now();
         let hash_source = source.try_clone()?;
         let (size, hash) = tokio::task::spawn_blocking(move || hash_reader(hash_source)).await??;
         self.check_cancel(&id)?;
@@ -136,10 +151,18 @@ impl Engine {
                     error: None,
                     started_at: now(),
                     bytes_per_second: 0.0,
+                    metrics: Default::default(),
                 },
             );
         }
         self.save()?;
+        self.record_metrics(
+            &id,
+            &[(
+                "initialHashMs",
+                initial_hash_started.elapsed().as_secs_f64() * 1000.0,
+            )],
+        );
         let mut remote = self
             .rpc(
                 &peer,
@@ -185,6 +208,8 @@ impl Engine {
         // Prepare exactly one chunk ahead while the previous chunk is crossing
         // the network. Reserve capacity before allocating to bound memory.
         let (prepared, mut chunks) = tokio::sync::mpsc::channel::<Result<(Vec<u8>, String)>>(1);
+        let reader_engine = self.clone();
+        let reader_id = id.clone();
         tokio::spawn(async move {
             let mut position = starting_offset;
             while position < size {
@@ -193,16 +218,38 @@ impl Engine {
                 };
                 let want = chunk_size.min((size - position) as usize);
                 let mut buffer = vec![0; want];
+                let read_started = std::time::Instant::now();
                 if let Err(error) = file.read_exact(&mut buffer).await {
                     permit.send(Err(error.into()));
                     return;
                 }
+                let read_ms = read_started.elapsed().as_secs_f64() * 1000.0;
+                let hash_started = std::time::Instant::now();
                 let hash = digest(&buffer);
+                reader_engine.record_metrics(
+                    &reader_id,
+                    &[
+                        ("sourceReadMs", read_ms),
+                        (
+                            "sourceHashMs",
+                            hash_started.elapsed().as_secs_f64() * 1000.0,
+                        ),
+                    ],
+                );
                 permit.send(Ok((buffer, hash)));
                 position += want as u64;
             }
         });
         use futures_util::{stream::FuturesOrdered, StreamExt};
+        struct Uploads(Vec<tokio::task::AbortHandle>);
+        impl Drop for Uploads {
+            fn drop(&mut self) {
+                for task in &self.0 {
+                    task.abort();
+                }
+            }
+        }
+        let mut upload_tasks = Uploads(Vec::new());
         let window = remote["pipeline"].as_u64().unwrap_or(1).clamp(1, 2) as usize;
         let mut uploads = FuturesOrdered::new();
         let mut queued = offset;
@@ -223,7 +270,9 @@ impl Engine {
                 let client = client.clone();
                 let address = peer.address.clone();
                 let upload_id = id.clone();
-                uploads.push_back(async move {
+                let task = tokio::spawn(async move {
+                    let upload_started = std::time::Instant::now();
+                    let metrics_engine = engine.clone();
                     let progress_engine = engine;
                     let progress_id = upload_id.clone();
                     let base = upload_offset;
@@ -250,6 +299,7 @@ impl Engine {
                     let response = client
                         .put(format!("{}/chunk/{}/{}", address, upload_id, upload_offset))
                         .header("x-lyra-auth", security::encode(serde_json::to_vec(&auth)?))
+                        .header(reqwest::header::CONTENT_LENGTH, want)
                         .body(reqwest::Body::wrap_stream(body))
                         .send()
                         .await?;
@@ -267,10 +317,33 @@ impl Engine {
                     if checkpoint != upload_offset + want as u64 {
                         bail!("Invalid receiver checkpoint");
                     }
+                    let upload_ms = upload_started.elapsed().as_secs_f64() * 1000.0;
+                    metrics_engine.record_metrics(
+                        &upload_id,
+                        &[
+                            ("chunks", 1.0),
+                            ("uploadMs", upload_ms),
+                            ("maxUploadMs", upload_ms),
+                            ("receiverReadMs", result["rxReadMs"].as_f64().unwrap_or(0.0)),
+                            ("receiverHashMs", result["rxHashMs"].as_f64().unwrap_or(0.0)),
+                            (
+                                "receiverWriteMs",
+                                result["rxWriteMs"].as_f64().unwrap_or(0.0),
+                            ),
+                            ("receiverSyncMs", result["rxSyncMs"].as_f64().unwrap_or(0.0)),
+                            (
+                                "receiverJournalMs",
+                                result["rxJournalMs"].as_f64().unwrap_or(0.0),
+                            ),
+                        ],
+                    );
                     Ok::<u64, anyhow::Error>(checkpoint)
                 });
+                upload_tasks.0.retain(|task| !task.is_finished());
+                upload_tasks.0.push(task.abort_handle());
+                uploads.push_back(task);
             }
-            offset = uploads.next().await.context("Upload pipeline ended")??;
+            offset = uploads.next().await.context("Upload pipeline ended")???;
             {
                 let mut j = self.journal.lock().unwrap();
                 let t = j.transfers.get_mut(&id).unwrap();
@@ -291,6 +364,10 @@ impl Engine {
         {
             let mut j = self.journal.lock().unwrap();
             let t = j.transfers.get_mut(&id).unwrap();
+            t.metrics.insert(
+                "dataWallMs".into(),
+                data_started.elapsed().as_secs_f64() * 1000.0,
+            );
             t.offset = size;
             t.bytes_per_second = size.saturating_sub(starting_offset) as f64
                 / data_started.elapsed().as_secs_f64().max(0.000001);
@@ -364,6 +441,7 @@ impl Engine {
                 error: None,
                 started_at: now(),
                 bytes_per_second: 0.0,
+                metrics: Default::default(),
             }
         };
         OpenOptions::new()
@@ -450,6 +528,7 @@ impl Engine {
             .unwrap()
             .entry(id.into())
             .or_insert((offset, std::time::Instant::now()));
+        let write_started = std::time::Instant::now();
         let mut file = OpenOptions::new()
             .write(true)
             .open(self.partial(id)?)
@@ -457,7 +536,10 @@ impl Engine {
         file.set_len(offset).await?;
         file.seek(std::io::SeekFrom::Start(offset)).await?;
         file.write_all(bytes).await?;
+        let write_ms = write_started.elapsed().as_secs_f64() * 1000.0;
+        let sync_started = std::time::Instant::now();
         file.sync_data().await?;
+        let sync_ms = sync_started.elapsed().as_secs_f64() * 1000.0;
         let offset = offset + bytes.len() as u64;
         {
             let mut j = self.journal.lock().unwrap();
@@ -468,8 +550,11 @@ impl Engine {
             t.offset = offset;
             t.state = "receiving".into();
         }
+        let journal_started = std::time::Instant::now();
         self.save()?;
-        Ok(json!({"offset":offset}))
+        Ok(
+            json!({"offset":offset,"rxWriteMs":write_ms,"rxSyncMs":sync_ms,"rxJournalMs":journal_started.elapsed().as_secs_f64()*1000.0}),
+        )
     }
     pub async fn complete_receive(&self, peer: &str, id: &str) -> Result<Value> {
         let lock = {

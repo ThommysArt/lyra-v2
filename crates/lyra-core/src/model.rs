@@ -51,6 +51,8 @@ pub struct Transfer {
     pub started_at: u64,
     #[serde(default)]
     pub bytes_per_second: f64,
+    #[serde(default)]
+    pub metrics: BTreeMap<String, f64>,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

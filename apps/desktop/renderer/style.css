@@ -988,3 +988,14 @@ html[data-viewer="true"],html[data-viewer="true"] body{background:transparent!im
 .verification{font-family:"DM Sans Variable",sans-serif;}
 
 .device-frame{background:#000;border-color:#292929;outline-color:#444;} .camera-hole{background:#0d0d0d;box-shadow:0 0 0 2px #222;}
+.device-frame {
+ --device-radius:clamp(48px,16cqmin,80px);
+ --device-border:var(--device-pixel-border,7px);
+ border-width:var(--device-border);
+ border-radius:var(--device-radius);
+ outline:none;
+ box-shadow:0 0 0 1px #444,0 12px 35px #0009;
+}
+.viewer-stage{container-type:size;}
+.device-frame video,.device-frame canvas{border-radius:calc(var(--device-radius) - var(--device-border));}
+.rotation-cover{border-radius:clamp(48px,16cqmin,80px);}

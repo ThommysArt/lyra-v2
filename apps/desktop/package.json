@@ -1,6 +1,6 @@
 {
   "name": "desktop",
-  "version": "0.0.4-dev",
+  "version": "0.0.5-dev",
   "private": true,
   "description": "Local file transfer and view-only screen sharing between paired devices",
   "author": "Lyra contributors",
@@ -72,7 +72,7 @@
       ],
       "requestedExecutionLevel": "asInvoker",
       "icon": "resources/icon.ico",
-      "artifactName": "Lyra-dev0.0.4-windows-${arch}-setup.${ext}"
+      "artifactName": "Lyra-dev0.0.5-windows-${arch}-setup.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -80,13 +80,13 @@
       "include": "resources/installer.nsh"
     },
     "copyright": "Copyright © 2026 Lyra contributors",
-    "artifactName": "Lyra-dev0.0.4-${os}-${arch}.${ext}"
+    "artifactName": "Lyra-dev0.0.5-${os}-${arch}.${ext}"
   },
   "desktopName": "app.lyra.share.desktop",
   "lyraRelease": {
     "channel": "dev",
-    "version": "0.0.4",
-    "androidVersionCode": 5,
-    "label": "dev0.0.4"
+    "version": "0.0.5",
+    "androidVersionCode": 6,
+    "label": "dev0.0.5"
   }
 }

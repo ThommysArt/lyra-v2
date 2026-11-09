@@ -27,6 +27,7 @@ export interface Transfer {
 	error?: string;
 	startedAt: number;
 	bytesPerSecond?: number;
+	metrics?: Record<string, number>;
 }
 export interface EngineEvent {
 	seq: number;
@@ -34,7 +35,7 @@ export interface EngineEvent {
 	data: Record<string, unknown>;
 }
 export interface Snapshot {
- downloads?: string;
+	downloads?: string;
 	protocol: number;
 	device: Device;
 	invite: string;
@@ -76,4 +77,27 @@ export function transferSpeed(t: Transfer): string {
 	const rate = Math.max(0, t.bytesPerSecond ?? 0);
 	if (["sending", "receiving"].includes(t.state)) return `${bytes(rate)}/s`;
 	return t.state === "complete" && rate > 0 ? `Avg ${bytes(rate)}/s` : "";
+}
+
+// Share performance evidence without invites, pairing keys, paths or file names.
+export function transferDiagnostics(
+	snapshot: Snapshot | undefined,
+	label: string,
+) {
+	return JSON.stringify(
+		{
+			release: label,
+			platform: snapshot?.device.platform,
+			transfers: snapshot?.transfers.map((t) => ({
+				direction: t.direction,
+				size: t.size,
+				offset: t.offset,
+				state: t.state,
+				bytesPerSecond: t.bytesPerSecond,
+				metrics: t.metrics,
+			})),
+		},
+		null,
+		2,
+	);
 }

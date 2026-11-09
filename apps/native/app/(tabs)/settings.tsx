@@ -1,8 +1,9 @@
-import {Text} from "../../features/text";
+import { transferDiagnostics } from "@lyra-v2/protocol";
+import { Text } from "../../features/text";
 import Constants from "expo-constants";
-import { useState,useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "expo-router";
-import { View,  Pressable, Alert } from "react-native";
+import { View, Pressable, Alert } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import Native from "../../modules/lyra-engine";
 import { useLyra } from "../../features/lyra";
@@ -21,9 +22,13 @@ export default function Settings() {
 	const { snapshot, running, start, run, command, setInvite, media } =
 		useLyra();
 	const router = useRouter();
-	const [folder,setFolder]=useState("");
- useEffect(()=>{Native.receiveFolderAsync().then(setFolder).catch(()=>{});},[]);
- const [advanced, setAdvanced] = useState(false);
+	const [folder, setFolder] = useState("");
+	useEffect(() => {
+		Native.receiveFolderAsync()
+			.then(setFolder)
+			.catch(() => {});
+	}, []);
+	const [advanced, setAdvanced] = useState(false);
 	const [code, setCode] = useState(false);
 	const [link, setLink] = useState("");
 	return (
@@ -64,8 +69,30 @@ export default function Settings() {
 					}
 				/>
 			</View>
-            <View style={s.row}><View style={{flex:1,gap:4}}><Text style={s.h2}>Received files</Text><Text style={s.small}>{folder?decodeURIComponent(folder.split("%3A").pop()||folder):"Downloads / lyra"}</Text></View><Button title="Choose folder" onPress={()=>run(async()=>setFolder(await Native.chooseReceiveFolderAsync()))}/></View>
-            {folder&&<Button title="Use Downloads / lyra" onPress={()=>run(async()=>setFolder(await Native.resetReceiveFolderAsync()))}/>}
+			<View style={s.row}>
+				<View style={{ flex: 1, gap: 4 }}>
+					<Text style={s.h2}>Received files</Text>
+					<Text style={s.small}>
+						{folder
+							? decodeURIComponent(folder.split("%3A").pop() || folder)
+							: "Downloads / lyra"}
+					</Text>
+				</View>
+				<Button
+					title="Choose folder"
+					onPress={() =>
+						run(async () => setFolder(await Native.chooseReceiveFolderAsync()))
+					}
+				/>
+			</View>
+			{folder && (
+				<Button
+					title="Use Downloads / lyra"
+					onPress={() =>
+						run(async () => setFolder(await Native.resetReceiveFolderAsync()))
+					}
+				/>
+			)}
 
 			<Text style={s.label}>PAIRING</Text>
 			<View style={s.row}>
@@ -107,15 +134,28 @@ export default function Settings() {
 			))}
 			<Pressable
 				accessibilityRole="button"
-				accessibilityLabel="Advanced pairing"
+				accessibilityLabel="Advanced"
 				onPress={() => setAdvanced(!advanced)}
 				style={[s.row, { marginTop: 24 }]}
 			>
-				<Text style={s.body}>Advanced pairing</Text>
+				<Text style={s.body}>Advanced</Text>
 				<Symbol name={advanced ? "chevron-up" : "chevron-down"} size={18} />
 			</Pressable>
 			{advanced && (
 				<View style={{ gap: 16, paddingVertical: 20 }}>
+					<Button
+						title="Copy transfer diagnostics"
+						onPress={() =>
+							run(() =>
+								Clipboard.setStringAsync(
+									transferDiagnostics(
+										snapshot,
+										Constants.expoConfig?.extra?.lyraRelease?.label || "dev",
+									),
+								),
+							)
+						}
+					/>
 					<Button
 						title="Copy pairing link"
 						onPress={() =>

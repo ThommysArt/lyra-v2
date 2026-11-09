@@ -15,6 +15,10 @@ import { performance } from "node:perf_hooks";
 import { once } from "node:events";
 import { EngineProcess, pair, until } from "./engine-process.mjs";
 
+import { shapedLink } from "./shaped-link.mjs";
+const links = [];
+const rttMs = Number(process.env.LYRA_BENCH_RTT_MS || 0);
+const linkRate = Number(process.env.LYRA_BENCH_LINK_MIB || 25);
 const binary = resolve(
 	process.env.LYRA_ENGINE_BINARY || "target/release/lyra-engine",
 );
@@ -32,9 +36,11 @@ if (
 const root = await mkdtemp(join(tmpdir(), "lyra-benchmark-"));
 const devices = [];
 const report = {
+	link: rttMs ? { rttMs, mibPerSecond: linkRate } : null,
 	startedAt: new Date().toISOString(),
-	environment:
-		"Two native release processes on one Ubuntu host over loopback. No Wi-Fi, Android, or physical screen latency is measured.",
+	environment: rttMs
+		? "Two native processes behind bounded TLS-transparent link shapers. Synthetic latency/rate, not physical Wi-Fi or Android."
+		: "Two native release processes on one Ubuntu host over loopback. No Wi-Fi, Android, or physical screen latency is measured.",
 	revision: execFileSync("git", ["rev-parse", "HEAD"], {
 		encoding: "utf8",
 	}).trim(),
@@ -83,6 +89,24 @@ try {
 	report.startupMs = performance.now() - start;
 	const pairingStart = performance.now();
 	await pair(devices[0], devices[1]);
+	if (rttMs) {
+		for (const [local, remote] of [
+			[devices[0], devices[1]],
+			[devices[1], devices[0]],
+		]) {
+			const peer = (await remote.ready).device;
+			const link = await shapedLink(peer.address, {
+				rttMs,
+				mibPerSecond: linkRate,
+			});
+			links.push(link);
+			await local.command({
+				action: "setPeerAddress",
+				peerId: peer.id,
+				address: link.address,
+			});
+		}
+	}
 	report.pairingMs = performance.now() - pairingStart;
 	for (const d of devices)
 		await d.command({ action: "setAutoAccept", enabled: true });
@@ -144,6 +168,7 @@ try {
 				direction: sender.config.name + " to " + receiver.config.name,
 				transferMs,
 				verificationMs: performance.now() - verifyStart,
+				metrics: local.metrics || {},
 				mebibytesPerSecond: mib / (transferMs / 1000),
 				sha256: expected,
 			});
@@ -164,6 +189,7 @@ try {
 	process.exitCode = 1;
 } finally {
 	clearInterval(sampler);
+	for (const link of links) await link.close();
 	for (const d of devices) {
 		const exited =
 			d.child.exitCode === null ? once(d.child, "exit") : Promise.resolve();

@@ -222,21 +222,62 @@ try {
 		.context()
 		.pages()
 		.find((p) => p.url().includes("viewer=1"));
-    await viewer.waitForSelector(".viewer-shell");
-    report.transparentViewer=await viewer.evaluate(()=>({body:getComputedStyle(document.body).backgroundColor,shell:getComputedStyle(document.querySelector(".viewer-shell")).backgroundColor}));
-    if(Object.values(report.transparentViewer).some(value=>value!=="rgba(0, 0, 0, 0)"))throw new Error("Viewer background is not transparent");
+	await viewer.waitForSelector(".viewer-shell");
+	report.transparentViewer = await viewer.evaluate(() => ({
+		body: getComputedStyle(document.body).backgroundColor,
+		shell: getComputedStyle(document.querySelector(".viewer-shell"))
+			.backgroundColor,
+	}));
+	if (
+		Object.values(report.transparentViewer).some(
+			(value) => value !== "rgba(0, 0, 0, 0)",
+		)
+	)
+		throw new Error("Viewer background is not transparent");
 	viewer.on("pageerror", (e) => report.errors.push(e.message));
-	report.burstDecoding=[];
-    for (let c = 0; c < clips.length; c++) {
-        const before=await viewer.evaluate(()=>Number(document.querySelector("canvas")?.dataset.decodedFrames||0));
+	report.burstDecoding = [];
+	for (let c = 0; c < clips.length; c++) {
+		const before = await viewer.evaluate(() =>
+			Number(document.querySelector("canvas")?.dataset.decodedFrames || 0),
+		);
 		for (const packet of clips[c]) {
 			if (!request.write(packet))
 				await new Promise((r) => request.once("drain", r));
 			// Deliberately burst a full GOP. Packet coalescing must not freeze decoding.
 		}
-        const frameCount=clips[c].filter(p=>!(p.readUInt32BE(12)&2)).length;
-        await expect.poll(()=>viewer.evaluate(()=>Number(document.querySelector("canvas")?.dataset.decodedFrames||0)),{timeout:15000}).toBeGreaterThanOrEqual(before+frameCount);
-        report.burstDecoding.push({frames:frameCount,allDecoded:true});
+		const frameCount = clips[c].filter((p) => !(p.readUInt32BE(12) & 2)).length;
+		await expect
+			.poll(
+				() =>
+					viewer.evaluate(() =>
+						Number(
+							document.querySelector("canvas")?.dataset.decodedFrames || 0,
+						),
+					),
+				{ timeout: 15000 },
+			)
+			.toBeGreaterThanOrEqual(before + frameCount);
+		const latest = Math.max(
+			...clips[c]
+				.filter((p) => !(p.readUInt32BE(12) & 2))
+				.map((p) => Number(p.readBigUInt64BE(4))),
+		);
+		await expect
+			.poll(
+				() =>
+					viewer.evaluate(() =>
+						Number(
+							document.querySelector("canvas")?.dataset.presentedTimestamp || 0,
+						),
+					),
+				{ timeout: 15000 },
+			)
+			.toBe(latest);
+		report.burstDecoding.push({
+			frames: frameCount,
+			allDecoded: true,
+			latestPresented: true,
+		});
 		const expected =
 			c === 0 ? { width: 640, height: 360 } : { width: 360, height: 640 };
 		await expect
@@ -251,6 +292,23 @@ try {
 				{ timeout: 15000 },
 			)
 			.toEqual(expected);
+		const radii = await viewer.evaluate(() => {
+			const outer = getComputedStyle(document.querySelector(".device-frame"));
+			const inner = getComputedStyle(document.querySelector("canvas"));
+			return {
+				outer: parseFloat(outer.borderTopLeftRadius),
+				border: parseFloat(outer.borderTopWidth),
+				inner: parseFloat(inner.borderTopLeftRadius),
+			};
+		});
+		if (
+			!Object.values(radii).every(Number.isFinite) ||
+			Math.abs(radii.outer - radii.border - radii.inner) > 0.1 ||
+			radii.outer < 48
+		)
+			throw new Error(
+				`Phone frame radii are not concentric: ${JSON.stringify(radii)}`,
+			);
 		const pixel = await viewer.evaluate(() =>
 			Array.from(
 				document
@@ -264,6 +322,7 @@ try {
 		report[c === 0 ? "landscape" : "portrait"] = {
 			...expected,
 			decodedPixel: pixel,
+			frameRadii: radii,
 		};
 		await mkdir("artifacts", { recursive: true });
 		await viewer.screenshot({ path: `artifacts/native-screen-${c}.png` });
@@ -278,9 +337,9 @@ try {
 	);
 	if (report.lightForeground !== "rgb(18, 18, 18)")
 		throw new Error("Light theme did not follow system appearance");
-    await page.getByRole("combobox",{name:"Destination device"}).click();
-    await page.getByRole("option",{name:"Native phone",exact:true}).click();
-    report.shadcnDeviceSelector=true;
+	await page.getByRole("combobox", { name: "Destination device" }).click();
+	await page.getByRole("option", { name: "Native phone", exact: true }).click();
+	report.shadcnDeviceSelector = true;
 	report.stopping = true;
 	await viewer.getByRole("button", { name: "Stop", exact: true }).click();
 	await expect.poll(() => viewer.isClosed()).toBe(true);

@@ -22,7 +22,7 @@ use std::{
     },
 };
 
-pub const CHUNK: usize = 2 * 1024 * 1024;
+pub const CHUNK: usize = 16 * 1024 * 1024;
 pub struct Engine {
     pub qr_token: String,
     pub progress: Mutex<BTreeMap<String, u64>>,

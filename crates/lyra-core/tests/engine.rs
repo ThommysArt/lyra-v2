@@ -50,7 +50,7 @@ async fn actual_tls_pair_transfer_restart_and_rejection() {
         .await
         .unwrap();
     let source = da.path().join("source.bin");
-    let bytes: Vec<u8> = (0..(10 * 1024 * 1024 + 17))
+    let bytes: Vec<u8> = (0..(2 * lyra_core::CHUNK + 17))
         .map(|i| (i % 251) as u8)
         .collect();
     std::fs::write(&source, &bytes).unwrap();

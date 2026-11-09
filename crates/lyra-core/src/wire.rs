@@ -309,8 +309,16 @@ async fn chunk(
                 .entry(id.clone())
                 .or_insert((offset, std::time::Instant::now()));
             use futures_util::StreamExt;
+            let read_started = std::time::Instant::now();
             let mut stream = body.into_data_stream();
-            let mut body = Vec::new();
+            let length = headers
+                .get(axum::http::header::CONTENT_LENGTH)
+                .and_then(|h| h.to_str().ok())
+                .and_then(|s| s.parse::<usize>().ok());
+            if length.is_some_and(|n| n > CHUNK) {
+                bail!("Chunk too large");
+            }
+            let mut body = Vec::with_capacity(length.unwrap_or(64 * 1024));
             while let Some(bytes) = stream.next().await {
                 let bytes = bytes?;
                 if body.len() + bytes.len() > CHUNK {
@@ -323,10 +331,17 @@ async fn chunk(
                 *p = (*p).max(position);
             }
 
-            if s.body["id"] != id || s.body["offset"] != offset || s.body["hash"] != digest(&body) {
+            let read_ms = read_started.elapsed().as_secs_f64() * 1000.0;
+            let hash_started = std::time::Instant::now();
+            let hash = digest(&body);
+            let hash_ms = hash_started.elapsed().as_secs_f64() * 1000.0;
+            if s.body["id"] != id || s.body["offset"] != offset || s.body["hash"] != hash {
                 bail!("Chunk authentication mismatch");
             }
-            e.receive_chunk(&peer, &id, offset, &body).await
+            let mut result = e.receive_chunk(&peer, &id, offset, &body).await?;
+            result["rxReadMs"] = json!(read_ms);
+            result["rxHashMs"] = json!(hash_ms);
+            Ok(result)
         }
         .await,
     )

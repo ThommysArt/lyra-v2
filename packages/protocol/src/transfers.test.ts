@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { orderedTransfers, transferSpeed, type Transfer } from "./index";
+import {
+	orderedTransfers,
+	transferSpeed,
+	transferDiagnostics,
+	type Snapshot,
+	type Transfer,
+} from "./index";
 const transfer = (
 	id: string,
 	state: string,
@@ -34,4 +40,29 @@ test("speed labels distinguish current throughput and completed averages", () =>
 	assert.equal(transferSpeed(t), "Avg 1.0 MB/s");
 	t.state = "offered";
 	assert.equal(transferSpeed(t), "");
+});
+
+test("shared diagnostics keep timing evidence without pairing credentials or file paths", () => {
+	const t = {
+		...transfer("id", "complete", "send", 1),
+		source: "/private/source.bin",
+		destination: "/private/received.bin",
+		name: "private-file",
+		metrics: { sourceReadMs: 123, receiverSyncMs: 45 },
+		bytesPerSecond: 5000,
+	};
+	const snapshot = {
+		device: { platform: "android", key: "secret-key" },
+		invite: "secret-invite",
+		transfers: [t],
+	} as unknown as Snapshot;
+	const result = transferDiagnostics(snapshot, "dev0.0.5");
+	for (const secret of [
+		"secret-key",
+		"secret-invite",
+		"/private/",
+		"private-file",
+	])
+		assert.equal(result.includes(secret), false);
+	assert.equal(JSON.parse(result).transfers[0].metrics.sourceReadMs, 123);
 });

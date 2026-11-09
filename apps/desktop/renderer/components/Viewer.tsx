@@ -11,6 +11,16 @@ export function Viewer() {
 	const [landscape, setLandscape] = useState(false);
 	const [fit, setFit] = useState(true);
 	useEffect(() => {
+		const pixels = () =>
+			document.documentElement.style.setProperty(
+				"--device-pixel-border",
+				`${Math.round(7 * window.devicePixelRatio) / window.devicePixelRatio}px`,
+			);
+		pixels();
+		window.addEventListener("resize", pixels);
+		return () => window.removeEventListener("resize", pixels);
+	}, []);
+	useEffect(() => {
 		let timer: ReturnType<typeof setTimeout>;
 		let source: MediaStream | undefined;
 		const attach = () => {

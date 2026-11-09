@@ -22,28 +22,51 @@ export function NativeVideo({
 		let headers = new Uint8Array();
 		let waiting = true;
 		let previous = "";
+		let newest: VideoFrame | undefined;
+		let animation = 0;
+		const paint = () => {
+			animation = 0;
+			const frame = newest;
+			newest = undefined;
+			if (!frame) return;
+			try {
+				const node = canvas.current;
+				if (!node || pause.current) return;
+				const dims = `${frame.displayWidth}x${frame.displayHeight}`;
+				if (dims !== previous) {
+					previous = dims;
+					node.width = frame.displayWidth;
+					node.height = frame.displayHeight;
+					onSize(node.width, node.height);
+				}
+				node
+					.getContext("2d", { alpha: false, desynchronized: true })!
+					.drawImage(frame, 0, 0, node.width, node.height);
+				node.dataset.presentedTimestamp = String(frame.timestamp);
+				node.dataset.presentedFrames = String(
+					Number(node.dataset.presentedFrames || 0) + 1,
+				);
+			} finally {
+				frame.close();
+			}
+		};
 		const run = async () => {
 			if (!("VideoDecoder" in window))
 				throw new Error("This desktop does not support native H.264 decoding");
 			decoder = new VideoDecoder({
 				output: (frame) => {
-					try {
-						const node = canvas.current;
-                        if(node)node.dataset.decodedFrames=String(Number(node.dataset.decodedFrames||0)+1);
-						if (!node || pause.current) return;
-						const dims = `${frame.displayWidth}x${frame.displayHeight}`;
-						if (dims !== previous) {
-							previous = dims;
-							node.width = frame.displayWidth;
-							node.height = frame.displayHeight;
-							onSize(node.width, node.height);
-						}
-						node
-							.getContext("2d", { alpha: false, desynchronized: true })!
-							.drawImage(frame, 0, 0, node.width, node.height);
-					} finally {
+					const node = canvas.current;
+					if (node)
+						node.dataset.decodedFrames = String(
+							Number(node.dataset.decodedFrames || 0) + 1,
+						);
+					if (!node || pause.current) {
 						frame.close();
+						return;
 					}
+					newest?.close();
+					newest = frame;
+					if (!animation) animation = requestAnimationFrame(paint);
 				},
 				error: (e) => onError(`H.264 decoder: ${e.message}`),
 			});
@@ -77,7 +100,13 @@ export function NativeVideo({
 					if (!width || !height || width > 8192 || height > 8192)
 						throw new Error("Invalid native frame dimensions");
 					if (flags & 2) {
-                        if(config?.codedWidth===width&&config?.codedHeight===height&&headers.length===data.length&&headers.every((b,i)=>b===data[i]))continue;
+						if (
+							config?.codedWidth === width &&
+							config?.codedHeight === height &&
+							headers.length === data.length &&
+							headers.every((b, i) => b === data[i])
+						)
+							continue;
 						headers = data;
 						let codec = "avc1.42E01F";
 						for (let i = 0; i + 7 < data.length; i++) {
@@ -122,15 +151,20 @@ export function NativeVideo({
 					const key = !!(flags & 1);
 					if (!config) continue;
 					// Network reads often contain several frames. Let the native decoder
-                    // drain that burst instead of discarding every GOP at two frames.
-                    if (decoder.decodeQueueSize >= 4) {
-                        await new Promise<void>((resolve) => {
-                            const done=()=>{clearTimeout(timer);decoder?.removeEventListener("dequeue",done);resolve();};
-                            const timer=setTimeout(done,100);decoder!.addEventListener("dequeue",done,{once:true});
-                        });
-                        if(abort.signal.aborted)return;
-                    }
-                    if(decoder.decodeQueueSize > 12) waiting=true;
+					// drain that burst instead of discarding every GOP at two frames.
+					if (decoder.decodeQueueSize >= 4) {
+						await new Promise<void>((resolve) => {
+							const done = () => {
+								clearTimeout(timer);
+								decoder?.removeEventListener("dequeue", done);
+								resolve();
+							};
+							const timer = setTimeout(done, 100);
+							decoder!.addEventListener("dequeue", done, { once: true });
+						});
+						if (abort.signal.aborted) return;
+					}
+					if (decoder.decodeQueueSize > 12) waiting = true;
 					if (waiting && !key) continue;
 					if (waiting) {
 						decoder.reset();
@@ -162,6 +196,9 @@ export function NativeVideo({
 		});
 		return () => {
 			abort.abort();
+			cancelAnimationFrame(animation);
+			newest?.close();
+			newest = undefined;
 			if (decoder?.state !== "closed") decoder?.close();
 		};
 	}, [url]);
