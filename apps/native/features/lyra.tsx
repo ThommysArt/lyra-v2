@@ -164,6 +164,7 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 				} as any)) as unknown as Stream,
 			send: (peerId, message) => command({ action: "signal", peerId, message }),
 			update: (s) => {
+                if(s.status==="idle"&&s.error)setError(s.error);
 				if (live) setScreen(s);
 			},
 		});
@@ -186,7 +187,9 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 							event.data.peerId as string,
 							event.data.message as unknown as Signal,
 						);
-					if (event.kind === "transferError")
+					if(event.kind === "unpaired") { void controller.peerRevoked(String(event.data.peerId)); if(event.data.remote!==false)setError("The other device removed this pairing."); }
+                    if(event.kind === "pairRejected") setError("The other device declined pairing.");
+                    if (event.kind === "transferError")
 						setError(String(event.data.error));
 				}
 				const files = JSON.parse(await Native.takeSharedFilesAsync());

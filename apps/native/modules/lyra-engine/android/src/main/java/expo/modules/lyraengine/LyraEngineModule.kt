@@ -56,6 +56,10 @@ object OpenSources {
 class LyraEngineModule:Module(){
  override fun definition()=ModuleDefinition {
   Name("LyraEngine")
+  AsyncFunction("receiveFolderAsync"){ReceiveFolder.current(appContext.reactContext!!)}
+  AsyncFunction("chooseReceiveFolderAsync"){promise:Promise->ReceiveFolder.choose(appContext.reactContext!!,appContext.currentActivity,promise)}
+  AsyncFunction("resetReceiveFolderAsync"){appContext.reactContext!!.getSharedPreferences("lyra",0).edit().remove("receiveTree").commit();""}
+
   AsyncFunction("startScreenAsync"){target:String,promise:Promise->NativeCapture.request(appContext.reactContext!!,appContext.currentActivity,target,promise)}
   AsyncFunction("stopScreenAsync"){sessionId:String->NativeCapture.cancel(appContext.reactContext!!,sessionId);Unit}
   AsyncFunction("screenStatusAsync"){NativeCapture.status()}

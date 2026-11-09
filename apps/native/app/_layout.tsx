@@ -5,8 +5,11 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { LyraProvider } from "../features/lyra";
 import { useTheme } from "../features/ui";
+import {useFonts,DMSans_400Regular,DMSans_500Medium,DMSans_600SemiBold,DMSans_700Bold} from "@expo-google-fonts/dm-sans";
 export default function Layout() {
+ const [loaded]=useFonts({DMSans_400Regular,DMSans_500Medium,DMSans_600SemiBold,DMSans_700Bold});
 	const { colors } = useTheme();
+ if(!loaded)return null;
 	return (
 		<GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.bg }}>
 			<SafeAreaProvider>

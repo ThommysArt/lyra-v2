@@ -114,7 +114,8 @@ export class ScreenController {
 			update: (state: ScreenState) => void;
 		},
 	) {}
-	private update(
+	private pendingTimer?: ReturnType<typeof setTimeout>;
+ private update(
 		status: ScreenState["status"],
 		extra: Partial<ScreenState> = {},
 	) {
@@ -124,6 +125,8 @@ export class ScreenController {
 			sessionId: this.session?.id,
 			...extra,
 		};
+        if(this.pendingTimer)clearTimeout(this.pendingTimer);
+        if(["waiting","connecting","incoming"].includes(status))this.pendingTimer=setTimeout(()=>void this.fail(new Error("Screen request timed out")),45000);
 		this.options.update(this.state);
 	}
 	async share(peerId: string) {
@@ -241,6 +244,7 @@ export class ScreenController {
 		if (this.session?.native) await this.fail(new Error(reason));
 	}
 
+    async peerRevoked(peerId:string){if(this.session?.peerId===peerId)await this.stop(undefined,false);}
 	async reject() {
 		await this.stop("reject");
 	}
@@ -356,6 +360,7 @@ export class ScreenController {
 			if (!s || s.id !== message.sessionId || s.peerId !== peerId) return;
 			if (message.type === "stop" || message.type === "reject") {
 				await this.stop(undefined, false);
+                this.update("idle",{error:message.type==="reject"?"Screen sharing was declined":"Screen sharing stopped on the other device"});
 				return;
 			}
 			if (
@@ -377,8 +382,7 @@ export class ScreenController {
 					throw new Error("Native stream target missing");
 				s.accepted = true;
 				this.update("connecting");
-				await this.options.nativeSender.start(message.target, s.peerId, s.id);
-				if (this.session === s) this.update("sharing");
+				void this.options.nativeSender.start(message.target, s.peerId, s.id).then(()=>{if(this.session===s)this.update("sharing");}).catch((error)=>{if(this.session===s)void this.fail(error);});
 				return;
 			}
 

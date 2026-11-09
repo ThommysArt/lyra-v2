@@ -1,7 +1,8 @@
+import {Text} from "./text";
 import React, { useEffect } from "react";
 import {
 	Pressable,
-	Text,
+	
 	StyleSheet,
 	ScrollView,
 	View,
@@ -9,6 +10,7 @@ import {
 	Platform,
 	useColorScheme,
 } from "react-native";
+import {Text as ComposeText} from "@expo/ui/jetpack-compose";
 import { semantics } from "@expo/ui/jetpack-compose/modifiers";
 import Animated from "react-native-reanimated";
 import { tabBarController } from "./tab-controller";
@@ -64,8 +66,8 @@ export function Button({
 				onPress={onPress}
 				disabled={disabled}
 				variant={primary ? "filled" : "outlined"}
-				style={{ borderRadius: 999, height: 48 }}
-			/>
+				style={{ borderRadius: 999, height: 44 }}
+			><ComposeText style={{fontFamily:"DMSans_500Medium", fontSize:14}}>{title}</ComposeText></ExpoButton>
 		</Host>
 	);
 }
@@ -116,6 +118,7 @@ export function PairingLinkInput({
 				placeholder="lyra://pair/…"
 				autoCapitalize="none"
 				autoCorrect={false}
+                textStyle={{fontFamily:"DMSans_400Regular"}}
 				style={{
 					borderWidth: 1,
 					borderColor: "#444",
@@ -151,7 +154,7 @@ export function Page({
 				scrollEventThrottle={16}
 				contentContainerStyle={{
 					paddingTop: insets.top + 20,
-					paddingHorizontal: 24,
+					paddingHorizontal: 20,
 					paddingBottom: insets.bottom + 106,
 				}}
 				showsVerticalScrollIndicator={false}
@@ -186,19 +189,19 @@ const baseStyles = StyleSheet.create({
 	},
 	h1: {
 		color: baseColors.fg,
-		fontSize: 30,
-		fontWeight: "600",
+		 fontSize: 30,
+		fontFamily: "DMSans_600SemiBold",
 		letterSpacing: -1,
 	},
 	h2: {
 		color: baseColors.fg,
-		fontSize: 19,
-		fontWeight: "500",
+		 fontSize: 19,
+		fontFamily: "DMSans_500Medium",
 		letterSpacing: -0.4,
 	},
-	body: { color: baseColors.secondary, fontSize: 14, lineHeight: 22 },
-	small: { color: baseColors.secondary, fontSize: 12, lineHeight: 18 },
-	label: { color: "#777", fontSize: 12, marginTop: 30, marginBottom: 12 },
+	body: { color: baseColors.secondary, fontFamily: "DMSans_400Regular", fontSize: 14, lineHeight: 22 },
+	small: { color: baseColors.secondary, fontFamily: "DMSans_400Regular", fontSize: 12, lineHeight: 18 },
+	label: { color: "#777", fontFamily: "DMSans_400Regular", fontSize: 12, marginTop: 30, marginBottom: 12 },
 	button: {
 		borderWidth: 1,
 		borderColor: "#353535",
@@ -210,7 +213,7 @@ const baseStyles = StyleSheet.create({
 		justifyContent: "center",
 		gap: 9,
 	},
-	buttonText: { color: baseColors.fg, fontSize: 14, fontWeight: "500" },
+	buttonText: { color: baseColors.fg,  fontSize: 14, fontFamily: "DMSans_500Medium" },
 	primary: { backgroundColor: baseColors.fg, borderColor: baseColors.fg },
 	row: {
 		flexDirection: "row",
@@ -239,7 +242,7 @@ const baseStyles = StyleSheet.create({
 		borderColor: "#333",
 		borderRadius: 10,
 		padding: 14,
-		fontSize: 13,
+		fontFamily: "DMSans_400Regular", fontSize: 13,
 	},
 	modal: { flex: 1, backgroundColor: baseColors.bg, padding: 24 },
 	modalHeader: {
@@ -250,7 +253,7 @@ const baseStyles = StyleSheet.create({
 	},
 	verification: {
 		color: baseColors.fg,
-		fontSize: 30,
+		fontFamily: "DMSans_400Regular", fontSize: 30,
 		fontVariant: ["tabular-nums"],
 		letterSpacing: 4,
 		marginVertical: 20,

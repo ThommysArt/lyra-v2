@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{bail, Context, Result};
 use axum::{
-    body::{to_bytes, Body},
+    body::Body,
     extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post, put},
@@ -92,7 +92,7 @@ async fn rpc(State(e): State<Arc<Engine>>, Json(s): Json<Signed>) -> (StatusCode
 async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
     let unpaired = matches!(
         s.action.as_str(),
-        "pairRequest" | "pairStatus" | "pairCommit"
+        "pairRequest" | "pairStatus" | "pairCommit" | "pairReject" | "pairApproved" | "unpair"
     );
     e.verify(&s, &s.action, !unpaired)?;
     if serde_json::to_vec(&s)?.len() > 256 * 1024 {
@@ -101,6 +101,11 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
     let id = digest(&s.key);
     match s.action.as_str() {
         "pairRequest" => {
+            if !s.body["pairToken"].is_null()
+                && s.body["pairToken"].as_str() != Some(e.qr_token.as_str())
+            {
+                bail!("This pairing QR expired. Scan the current code.");
+            }
             let mut d: Device = serde_json::from_value(s.body["device"].clone())?;
             if d.key != s.key || d.id != id || d.fingerprint.len() != 64 || d.id == e.device.id {
                 bail!("Invalid device identity");
@@ -129,7 +134,7 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
                             id: pair_id.clone(),
                             device: d.clone(),
                             expires: now() + 300,
-                            approved: false,
+                            approved: s.body["pairToken"].as_str() == Some(e.qr_token.as_str()),
                             outbound: false,
                             committed: false,
                         },
@@ -170,6 +175,9 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
                 if !j.pairings.contains_key(pair_id) {
                     bail!("Pairing was revoked");
                 }
+                j.peer_sessions.insert(id.clone(), pair_id.into());
+                j.notices
+                    .retain(|n| n.device.id != id || n.action != "unpair");
                 j.peers.insert(
                     id.clone(),
                     Peer {
@@ -182,6 +190,58 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
             }
             e.save()?;
             e.event("paired", json!({"device":p.device}));
+            Ok(json!({"ok":true}))
+        }
+        "pairApproved" => {
+            let pair = s.body["id"].as_str().context("Missing pairing")?;
+            let p = e.journal.lock().unwrap().pairings.get(pair).cloned();
+            if let Some(p) = p {
+                if p.device.key != s.key || !p.outbound {
+                    bail!("Pairing owner mismatch");
+                }
+                e.finish_pair(p).await?;
+            }
+            Ok(json!({"ok":true}))
+        }
+        "pairReject" => {
+            let pair = s.body["id"].as_str().context("Missing pairing ID")?;
+            let mut j = e.journal.lock().unwrap();
+            if let Some(p) = j.pairings.get(pair) {
+                if p.device.key != s.key {
+                    bail!("Pairing owner mismatch");
+                }
+            }
+            let removed = j.pairings.remove(pair).is_some();
+            drop(j);
+            e.save()?;
+            if removed {
+                e.event("pairRejected", json!({"peerId":id}));
+            }
+            Ok(json!({"ok":true}))
+        }
+        "unpair" => {
+            let current = e.journal.lock().unwrap().peer_sessions.get(&id).cloned();
+            if current.as_deref() != s.body["sessionId"].as_str() {
+                return Ok(json!({"ok":true,"stale":true}));
+            }
+            e.revoke(&id, true);
+            e.save()?;
+            Ok(json!({"ok":true}))
+        }
+        "cancelTransfer" => {
+            let transfer = s.body["id"].as_str().context("Missing transfer")?;
+            let mut j = e.journal.lock().unwrap();
+            if let Some(t) = j.transfers.get_mut(transfer) {
+                if t.peer_id != id {
+                    bail!("Transfer owner mismatch");
+                }
+                if t.state != "complete" {
+                    t.state = "cancelled".into();
+                }
+            }
+            drop(j);
+            e.save()?;
+            e.event("transferCancelled", json!({"id":transfer}));
             Ok(json!({"ok":true}))
         }
         "ping" => {
@@ -199,6 +259,7 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
             {
                 let mut value = serde_json::to_value(t)?;
                 value["maxChunkSize"] = json!(CHUNK);
+                value["pipeline"] = json!(2);
                 Ok(value)
             }
         }
@@ -247,7 +308,21 @@ async fn chunk(
                 .unwrap()
                 .entry(id.clone())
                 .or_insert((offset, std::time::Instant::now()));
-            let body = to_bytes(body, CHUNK).await?;
+            use futures_util::StreamExt;
+            let mut stream = body.into_data_stream();
+            let mut body = Vec::new();
+            while let Some(bytes) = stream.next().await {
+                let bytes = bytes?;
+                if body.len() + bytes.len() > CHUNK {
+                    bail!("Chunk too large");
+                }
+                body.extend_from_slice(&bytes);
+                let position = offset + body.len() as u64;
+                let mut progress = e.progress.lock().unwrap();
+                let p = progress.entry(id.clone()).or_default();
+                *p = (*p).max(position);
+            }
+
             if s.body["id"] != id || s.body["offset"] != offset || s.body["hash"] != digest(&body) {
                 bail!("Chunk authentication mismatch");
             }
@@ -350,18 +425,29 @@ pub fn discovery(e: Arc<Engine>, port: u16) -> Result<()> {
                                 .insert(d.id.clone(), d.clone());
                             let changed = {
                                 let mut j = engine.journal.lock().unwrap();
+                                let mut notices_changed = false;
+                                for n in &mut j.notices {
+                                    if n.device.id == d.id
+                                        && n.device.key == d.key
+                                        && n.device.fingerprint == d.fingerprint
+                                        && n.device.address != d.address
+                                    {
+                                        n.device.address = d.address.clone();
+                                        notices_changed = true;
+                                    }
+                                }
                                 if let Some(p) = j.peers.get_mut(&d.id) {
                                     if p.device.key == d.key
                                         && p.device.fingerprint == d.fingerprint
                                         && p.device.address != d.address
                                     {
-                                        p.device.address = d.address;
+                                        p.device.address = d.address.clone();
                                         true
                                     } else {
                                         false
                                     }
                                 } else {
-                                    false
+                                    notices_changed
                                 }
                             };
                             if changed {

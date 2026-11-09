@@ -1,7 +1,8 @@
+import {Text} from "./text";
 import React, { useEffect, useRef, useState } from "react";
 import {
 	View,
-	Text,
+	
 	Modal,
 	Pressable,
 	StyleSheet,

@@ -63,8 +63,9 @@ class LyraCaptureActivity:Activity(){
 class LyraCaptureService:Service(){
  private val worker=HandlerThread("LyraHardwareCapture").apply{start()}
  private val handler=Handler(worker.looper)
- private val queue=ArrayBlockingQueue<Packet>(3)
- @Volatile private var connection:HttpsURLConnection?=null
+ private val queue=ArrayBlockingQueue<Packet>(4)
+ @Volatile private var connection:java.net.Socket?=null
+ @Volatile private var writingSince=0L
  @Volatile private var closing=false
  private var projection:MediaProjection?=null
  private var display:VirtualDisplay?=null
@@ -112,7 +113,7 @@ class LyraCaptureService:Service(){
   val width=maxOf(aw,(sourceWidth*scale).toInt()/aw*aw);val height=maxOf(ah,(sourceHeight*scale).toInt()/ah*ah)
   NativeCapture.format(ownSession,width,height,next.name)
   val format=MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,width,height).apply{
-   setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);setInteger(MediaFormat.KEY_BIT_RATE,12_000_000);setInteger(MediaFormat.KEY_FRAME_RATE,60);setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,60f);setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);setInteger(MediaFormat.KEY_PRIORITY,0);setInteger(MediaFormat.KEY_MAX_B_FRAMES,0)
+   setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);setInteger(MediaFormat.KEY_BIT_RATE,12_000_000);setInteger(MediaFormat.KEY_FRAME_RATE,30);setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,30f);setFloat(MediaFormat.KEY_I_FRAME_INTERVAL,0.5f);setInteger(MediaFormat.KEY_LATENCY,0);setInteger(MediaFormat.KEY_PRIORITY,0);setInteger(MediaFormat.KEY_MAX_B_FRAMES,0)
    if(caps.encoderCapabilities?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)==true)setInteger(MediaFormat.KEY_BITRATE_MODE,MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
   }
   next.setCallback(object:MediaCodec.Callback(){
@@ -139,9 +140,16 @@ class LyraCaptureService:Service(){
    val trust=object:X509TrustManager{override fun getAcceptedIssuers()=emptyArray<X509Certificate>();override fun checkClientTrusted(chain:Array<X509Certificate>,type:String){};override fun checkServerTrusted(chain:Array<X509Certificate>,type:String){val fingerprint=MessageDigest.getInstance("SHA-256").digest(chain[0].encoded).joinToString(""){"%02x".format(it)};if(fingerprint!=expected)throw java.security.cert.CertificateException("Receiver certificate changed")}}
    val tls=SSLContext.getInstance("TLSv1.3").apply{init(null,arrayOf<TrustManager>(trust),null)}
    val url=java.net.URL(target.getString("url"));check(url.protocol=="https"){"TLS required"}
-   val conn=url.openConnection() as HttpsURLConnection;connection=conn;conn.sslSocketFactory=tls.socketFactory;conn.hostnameVerifier=HostnameVerifier{_,_->true};conn.requestMethod="POST";conn.doOutput=true;conn.connectTimeout=8000;conn.readTimeout=10000;conn.setChunkedStreamingMode(65536);conn.setRequestProperty("Content-Type","application/octet-stream")
-   conn.outputStream.use{out->while(!closing){val packet=queue.poll(1,java.util.concurrent.TimeUnit.SECONDS)?:continue;val header=ByteBuffer.allocate(24).order(ByteOrder.BIG_ENDIAN).putInt(packet.data.size).putLong(packet.pts).putInt(packet.flags).putInt(packet.width).putInt(packet.height).array();out.write(header);out.write(packet.data);out.flush();NativeCapture.record(ownSession,24+packet.data.size,packet.flags and 2!=0)}}
-  }catch(e:Exception){if(!closing)NativeCapture.fail("Native screen connection failed: ${e.javaClass.simpleName}",ownSession);stopSelf()}finally{connection?.disconnect();connection=null}
+   val socket=tls.socketFactory.createSocket() as SSLSocket;connection=socket
+   socket.tcpNoDelay=true;socket.sendBufferSize=64*1024;socket.soTimeout=8000
+   socket.connect(java.net.InetSocketAddress(url.host,if(url.port>0)url.port else 443),8000);socket.startHandshake()
+   val out=java.io.BufferedOutputStream(socket.outputStream,16*1024)
+   val host=if(url.port>0)"${url.host}:${url.port}"else url.host
+   out.write(("POST ${url.file} HTTP/1.1\r\nHost: $host\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII));out.flush()
+   handler.post(object:Runnable{override fun run(){if(closing)return;if(writingSince>0&&SystemClock.elapsedRealtime()-writingSince>2000){NativeCapture.fail("Screen network stalled. Start sharing again when the connection recovers.",ownSession);stopSelf();return};handler.postDelayed(this,500)}})
+   out.use{output->while(!closing){val packet=queue.poll(1,java.util.concurrent.TimeUnit.SECONDS)?:continue;val header=ByteBuffer.allocate(24).order(ByteOrder.BIG_ENDIAN).putInt(packet.data.size).putLong(packet.pts).putInt(packet.flags).putInt(packet.width).putInt(packet.height).array();writingSince=SystemClock.elapsedRealtime();output.write((Integer.toHexString(24+packet.data.size)+"\r\n").toByteArray(Charsets.US_ASCII));output.write(header);output.write(packet.data);output.write("\r\n".toByteArray(Charsets.US_ASCII));output.flush();writingSince=0;NativeCapture.record(ownSession,24+packet.data.size,packet.flags and 2!=0)}}
+
+  }catch(e:Exception){if(!closing)NativeCapture.fail("Native screen connection failed: ${e.javaClass.simpleName}",ownSession);stopSelf()}finally{connection?.close();connection=null}
  }
- override fun onDestroy(){closing=true;NativeCapture.ended(ownSession);handler.post{display?.release();display=null;codec?.let{try{it.stop()}catch(_:Exception){};try{it.release()}catch(_:Exception){}};codec=null;surface?.release();try{projection?.stop()}catch(_:Exception){};projection=null;queue.clear();connection?.disconnect();worker.quitSafely()};super.onDestroy()}
+ override fun onDestroy(){closing=true;NativeCapture.ended(ownSession);handler.post{display?.release();display=null;codec?.let{try{it.stop()}catch(_:Exception){};try{it.release()}catch(_:Exception){}};codec=null;surface?.release();try{projection?.stop()}catch(_:Exception){};projection=null;queue.clear();connection?.close();worker.quitSafely()};super.onDestroy()}
 }

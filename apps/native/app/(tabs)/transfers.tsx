@@ -1,5 +1,7 @@
+import {Text} from "../../features/text";
+import BottomSheet, {BottomSheetView} from "@gorhom/bottom-sheet";
 import { useState } from "react";
-import { View, Text, Linking } from "react-native";
+import { View,  Linking } from "react-native";
 import type { ErrorBoundaryProps } from "expo-router";
 import Progress from "../../features/progress";
 import { bytes, orderedTransfers, transferSpeed } from "@lyra-v2/protocol";
@@ -25,35 +27,13 @@ export default function Transfers() {
 	const [composing, setComposing] = useState(false);
 	const { snapshot, run, command, sendFiles, busy } = useLyra();
 	return (
-		<Page
+		<View style={{flex:1}}><Page
 			title="Transfers"
 			action={
 				<Button title="New transfer" onPress={() => setComposing(!composing)} />
 			}
 		>
-			{composing && (
-				<View style={{ gap: 12, paddingBottom: 24 }}>
-					<Text style={s.h2}>Send to</Text>
-					{snapshot?.peers
-						.filter((p) => p.confirmed)
-						.map((p) => (
-							<Button
-								key={p.device.id}
-								title={p.device.name}
-								disabled={busy}
-								onPress={() =>
-									run(async () => {
-										await sendFiles(p.device.id);
-										setComposing(false);
-									})
-								}
-							/>
-						))}
-					{!snapshot?.peers.length && (
-						<Text style={s.body}>Pair a device from Devices first.</Text>
-					)}
-				</View>
-			)}
+
 			{!snapshot?.transfers.length && (
 				<View style={s.empty}>
 					<Symbol name="repeat" size={36} color="#777" />
@@ -66,7 +46,7 @@ export default function Transfers() {
 					style={{
 						borderBottomWidth: 1,
 						borderColor: "#282828",
-						paddingVertical: 22,
+						paddingVertical: 16,
 						gap: 12,
 					}}
 				>
@@ -134,5 +114,27 @@ export default function Transfers() {
 				</View>
 			))}
 		</Page>
+			{composing && (<BottomSheet index={0} snapPoints={["42%"]} enablePanDownToClose onClose={()=>setComposing(false)} backgroundStyle={{backgroundColor:colors.surface}} handleIndicatorStyle={{backgroundColor:colors.secondary}}><BottomSheetView style={{gap:12,padding:20,paddingBottom:36}}>
+					<Text style={s.h2}>Send to</Text>
+					{snapshot?.peers
+						.filter((p) => p.confirmed)
+						.map((p) => (
+							<Button
+								key={p.device.id}
+								title={p.device.name}
+								disabled={busy}
+								onPress={() =>
+									run(async () => {
+										await sendFiles(p.device.id);
+										setComposing(false);
+									})
+								}
+							/>
+						))}
+					{!snapshot?.peers.length && (
+						<Text style={s.body}>Pair a device from Devices first.</Text>
+					)}
+</BottomSheetView></BottomSheet>)}
+</View>
 	);
 }

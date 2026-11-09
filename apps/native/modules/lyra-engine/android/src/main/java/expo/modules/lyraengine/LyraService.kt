@@ -6,6 +6,7 @@ import android.content.pm.ServiceInfo
 import android.net.*
 import android.net.wifi.WifiManager
 import android.os.*
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import org.json.JSONObject
 import java.io.File
@@ -67,23 +68,26 @@ class LyraService:Service(){
   val prefs=getSharedPreferences("lyra-published",0)
   val saved=prefs.getString(id,null)?.let{JSONObject(it)}
   val uri=if(saved!=null) Uri.parse(saved.getString("uri")) else {
+   val tree=ReceiveFolder.current(this)
+   val custom=if(tree.isNotEmpty()){val root=Uri.parse(tree);DocumentsContract.createDocument(contentResolver,DocumentsContract.buildDocumentUriUsingTree(root,DocumentsContract.getTreeDocumentId(root)),"application/octet-stream",t.getString("name"))?:throw IllegalStateException("Cannot create file in the chosen folder")}else null
    val values=ContentValues().apply {
     put(MediaStore.Downloads.DISPLAY_NAME,t.getString("name"))
     put(MediaStore.Downloads.MIME_TYPE,"application/octet-stream")
-    put(MediaStore.Downloads.RELATIVE_PATH,"Download/Lyra")
+    put(MediaStore.Downloads.RELATIVE_PATH,"Download/lyra")
     put(MediaStore.Downloads.IS_PENDING,1)
    }
-   val created=contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values)?:throw IllegalStateException("Cannot create Downloads entry")
+   val created=custom?:contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values)?:throw IllegalStateException("Cannot create Downloads entry")
    if(!prefs.edit().putString(id,JSONObject().put("uri",created.toString()).put("source",source.absolutePath).toString()).commit()) {
     contentResolver.delete(created,null,null)
     throw IllegalStateException("Cannot checkpoint Downloads entry")
    }
    created
   }
+  val media=uri.authority=="media"
   try {
    val digest=MessageDigest.getInstance("SHA-256")
    // Rewriting a checkpointed entry is safe after a crash and avoids duplicate downloads.
-   contentResolver.update(uri,ContentValues().apply{put(MediaStore.Downloads.IS_PENDING,1)},null,null)
+   if(media)contentResolver.update(uri,ContentValues().apply{put(MediaStore.Downloads.IS_PENDING,1)},null,null)
    val descriptor=contentResolver.openFileDescriptor(uri,"wt")?:throw IllegalStateException("Cannot open Downloads entry")
    ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { output ->
     source.inputStream().use { input ->
@@ -94,10 +98,10 @@ class LyraService:Service(){
    }
    val actual=digest.digest().joinToString(""){"%02x".format(it)}
    if(actual!=t.getString("hash"))throw IllegalStateException("Saved file checksum mismatch")
-   if(contentResolver.update(uri,ContentValues().apply{put(MediaStore.Downloads.IS_PENDING,0)},null,null)!=1)throw IllegalStateException("Cannot publish Downloads entry")
+   if(media && contentResolver.update(uri,ContentValues().apply{put(MediaStore.Downloads.IS_PENDING,0)},null,null)!=1)throw IllegalStateException("Cannot publish Downloads entry")
    // Keep the verified source until the native engine durably records completion.
    return uri.toString()
-  }catch(e:Exception){contentResolver.delete(uri,null,null);prefs.edit().remove(id).commit();throw e}
+  }catch(e:Exception){if(media)contentResolver.delete(uri,null,null)else DocumentsContract.deleteDocument(contentResolver,uri);prefs.edit().remove(id).commit();throw e}
  }
 
  override fun onDestroy(){running=false;worker.shutdownNow();try{networkCallback?.let{connectivity?.unregisterNetworkCallback(it)}}catch(_:Exception){};try{multicast?.release()}catch(_:Exception){};NativeBridge.stop();super.onDestroy()}

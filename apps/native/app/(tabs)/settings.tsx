@@ -1,7 +1,8 @@
+import {Text} from "../../features/text";
 import Constants from "expo-constants";
-import { useState } from "react";
+import { useState,useEffect } from "react";
 import { useRouter } from "expo-router";
-import { View, Text, Pressable, Alert } from "react-native";
+import { View,  Pressable, Alert } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import Native from "../../modules/lyra-engine";
 import { useLyra } from "../../features/lyra";
@@ -20,7 +21,9 @@ export default function Settings() {
 	const { snapshot, running, start, run, command, setInvite, media } =
 		useLyra();
 	const router = useRouter();
-	const [advanced, setAdvanced] = useState(false);
+	const [folder,setFolder]=useState("");
+ useEffect(()=>{Native.receiveFolderAsync().then(setFolder).catch(()=>{});},[]);
+ const [advanced, setAdvanced] = useState(false);
 	const [code, setCode] = useState(false);
 	const [link, setLink] = useState("");
 	return (
@@ -61,9 +64,9 @@ export default function Settings() {
 					}
 				/>
 			</View>
-			<Text style={[s.small, { marginTop: 18 }]}>
-				Received files save to Downloads / Lyra.
-			</Text>
+            <View style={s.row}><View style={{flex:1,gap:4}}><Text style={s.h2}>Received files</Text><Text style={s.small}>{folder?decodeURIComponent(folder.split("%3A").pop()||folder):"Downloads / lyra"}</Text></View><Button title="Choose folder" onPress={()=>run(async()=>setFolder(await Native.chooseReceiveFolderAsync()))}/></View>
+            {folder&&<Button title="Use Downloads / lyra" onPress={()=>run(async()=>setFolder(await Native.resetReceiveFolderAsync()))}/>}
+
 			<Text style={s.label}>PAIRING</Text>
 			<View style={s.row}>
 				<Text style={s.body}>Your pairing code</Text>

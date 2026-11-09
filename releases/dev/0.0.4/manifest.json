@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "channel": "dev",
+  "version": "0.0.4",
+  "androidVersionCode": 5,
+  "label": "dev0.0.4",
+  "createdAt": "2026-11-05T15:06:34.560Z",
+  "artifacts": [
+    {
+      "name": "Lyra-dev0.0.4-android-universal-development.apk",
+      "platform": "android",
+      "architecture": "universal",
+      "bytes": 261884792,
+      "sha256": "2090d4fe3e3f09cf36a8fa6e61982ba11c42954b563019c5dc6fcdc29a83ac5b",
+      "sourceRevision": "3a8da7f425aa1cf4a3a8521c6b30c18355bd0443",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-09T11:25:22.260Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.4-android-universal.apk",
+      "platform": "android",
+      "architecture": "universal",
+      "bytes": 163747661,
+      "sha256": "b98c88f2d89cf6cdb2d7bbe095b4e22f4c83bbf56884b6439cb4539034bb89c0",
+      "sourceRevision": "3a8da7f425aa1cf4a3a8521c6b30c18355bd0443",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-09T11:25:20.591Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.4-linux-x64.AppImage",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 138049958,
+      "sha256": "dce2acf0b8446740461319925f30ff35c60d7a8b3a3d530053bd38bd5a7baa79",
+      "sourceRevision": "3a8da7f425aa1cf4a3a8521c6b30c18355bd0443",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-09T11:11:12.189Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.4-linux-x64.deb",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 135582426,
+      "sha256": "5e0c1461734bb1e87af593eae5b8628b28e3944824276605eef618d80f44e9c1",
+      "sourceRevision": "3a8da7f425aa1cf4a3a8521c6b30c18355bd0443",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-09T11:11:05.921Z",
+      "verification": {
+        "status": "passed",
+        "report": "desktop-packaged-smoke.json"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.4-linux-x64.tar.gz",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 139276603,
+      "sha256": "e013e75cf0bb1b50c53ab1480a5a32c4cb7d0725e9be3c20d66f5e5ccbe9e21a",
+      "sourceRevision": "3a8da7f425aa1cf4a3a8521c6b30c18355bd0443",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-09T11:11:08.711Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    }
+  ]
+}

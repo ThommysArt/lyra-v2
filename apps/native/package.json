@@ -1,6 +1,6 @@
 {
   "name": "native",
-  "version": "0.0.3-dev",
+  "version": "0.0.4-dev",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@config-plugins/react-native-webrtc": "^13.0.0",
+    "@expo-google-fonts/dm-sans": "^0.4.2",
     "@expo/metro-runtime": "~58.0.14",
     "@expo/ui": "~58.0.27",
     "@expo/vector-icons": "^15.0.2",

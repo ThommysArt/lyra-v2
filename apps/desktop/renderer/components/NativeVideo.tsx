@@ -29,6 +29,7 @@ export function NativeVideo({
 				output: (frame) => {
 					try {
 						const node = canvas.current;
+                        if(node)node.dataset.decodedFrames=String(Number(node.dataset.decodedFrames||0)+1);
 						if (!node || pause.current) return;
 						const dims = `${frame.displayWidth}x${frame.displayHeight}`;
 						if (dims !== previous) {
@@ -76,6 +77,7 @@ export function NativeVideo({
 					if (!width || !height || width > 8192 || height > 8192)
 						throw new Error("Invalid native frame dimensions");
 					if (flags & 2) {
+                        if(config?.codedWidth===width&&config?.codedHeight===height&&headers.length===data.length&&headers.every((b,i)=>b===data[i]))continue;
 						headers = data;
 						let codec = "avc1.42E01F";
 						for (let i = 0; i + 7 < data.length; i++) {
@@ -119,7 +121,16 @@ export function NativeVideo({
 					}
 					const key = !!(flags & 1);
 					if (!config) continue;
-					if (decoder.decodeQueueSize > 2) waiting = true;
+					// Network reads often contain several frames. Let the native decoder
+                    // drain that burst instead of discarding every GOP at two frames.
+                    if (decoder.decodeQueueSize >= 4) {
+                        await new Promise<void>((resolve) => {
+                            const done=()=>{clearTimeout(timer);decoder?.removeEventListener("dequeue",done);resolve();};
+                            const timer=setTimeout(done,100);decoder!.addEventListener("dequeue",done,{once:true});
+                        });
+                        if(abort.signal.aborted)return;
+                    }
+                    if(decoder.decodeQueueSize > 12) waiting=true;
 					if (waiting && !key) continue;
 					if (waiting) {
 						decoder.reset();

@@ -8,7 +8,7 @@ Build the client once after native dependencies change:
 ./scripts/build-android.sh --development
 ```
 
-Install `releases/dev/0.0.3/Lyra-dev0.0.3-android-universal-development.apk` on the Pixel, then start Metro on the laptop:
+Install `releases/dev/0.0.4/Lyra-dev0.0.3-android-universal-development.apk` on the Pixel, then start Metro on the laptop:
 
 ```sh
 pnpm --filter native dev
@@ -22,4 +22,4 @@ The debug and standalone APKs share the application ID and current local signing
 
 `./scripts/build-android.sh --with-development` builds both variants. Development packages are explicitly named `-development.apk` and collected with embedded version validation.
 
-`dev0.0.3` adds native compact tabs and a MediaCodec streaming service. Install the new development APK before using this source with Metro; the older client does not contain these APIs.
+`dev0.0.4` adds native receive-folder selection, a compact-tab font patch, and the low-latency TLS writer. Install the new development APK before using this source with Metro; the older client does not contain these APIs.

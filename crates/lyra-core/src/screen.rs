@@ -13,7 +13,7 @@ use std::{sync::Arc, time::Instant};
 use tokio::sync::mpsc;
 type Packet = Result<Bytes, std::io::Error>;
 pub struct Relay {
-    peer: String,
+    pub(crate) peer: String,
     upload: String,
     view: String,
     created: Instant,

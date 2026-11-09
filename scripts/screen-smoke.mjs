@@ -45,8 +45,8 @@ try {
 		window.lyra.command({ action: "snapshot" }),
 	);
 	await a.evaluate(
-		(invite) => window.lyra.command({ action: "pair", invite }),
-		bState.invite,
+		(device) => window.lyra.command({ action: "pair", device }),
+		bState.device,
 	);
 	await expect(
 		b.getByRole("button", { name: "Codes match · Pair" }),

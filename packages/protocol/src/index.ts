@@ -34,6 +34,7 @@ export interface EngineEvent {
 	data: Record<string, unknown>;
 }
 export interface Snapshot {
+ downloads?: string;
 	protocol: number;
 	device: Device;
 	invite: string;

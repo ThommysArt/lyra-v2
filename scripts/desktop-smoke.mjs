@@ -75,6 +75,15 @@ try {
 		path: `artifacts/${artifact}.png`,
 		fullPage: true,
 	});
+    const chosenFolder=join(profile,"received");
+    await app.evaluate(({dialog},folder)=>{globalThis.__restoreFolderDialog=dialog.showOpenDialog;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},chosenFolder);
+    await page.getByRole("button",{name:"Choose folder",exact:true}).click();
+    await expect.poll(()=>page.evaluate(()=>window.lyra.command({action:"snapshot"})).then(s=>s.downloads)).toBe(chosenFolder);
+    await app.evaluate(({dialog})=>{dialog.showOpenDialog=globalThis.__restoreFolderDialog;delete globalThis.__restoreFolderDialog;});
+    report.folderPicker=true;
+    const font=await page.evaluate(()=>getComputedStyle(document.body).fontFamily);
+    if(!font.includes("DM Sans"))throw new Error(`Unexpected app font: ${font}`);
+    report.font=font;
 	const rejected = await page.evaluate(async () => {
 		try {
 			await window.lyra.command({

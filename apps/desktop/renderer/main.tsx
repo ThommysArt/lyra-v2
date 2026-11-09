@@ -1,3 +1,8 @@
+import {Button as ShadcnButton} from "./components/ui/button";
+import {Select,SelectTrigger,SelectValue,SelectContent,SelectItem} from "./components/ui/select";
+import {Input} from "./components/ui/input";
+import {Switch} from "./components/ui/switch";
+import {Progress} from "./components/ui/progress";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -25,6 +30,7 @@ declare global {
 		lyra: {
 			command: (cmd: Command) => Promise<any>;
 			chooseFiles: () => Promise<string[]>;
+            chooseFolder: () => Promise<string|null>;
 			reveal: (id: string) => Promise<void>;
 			settings: (value?: unknown) => Promise<{ startAtLogin: boolean }>;
 			takeSharedFiles: () => Promise<string[]>;
@@ -51,6 +57,7 @@ declare global {
 		};
 	}
 }
+function UiButton(props:React.ComponentProps<typeof ShadcnButton>){return <ShadcnButton variant="outline" size="sm" {...props}/>;}
 export function Icon({ name }: { name: string }) {
 	const paths: Record<string, string> = {
 		devices: "M4 3h11v14H4zM9 21h12V9h-3M8 14h3",
@@ -70,6 +77,8 @@ export function Icon({ name }: { name: string }) {
 		</svg>
 	);
 }
+const appearance=matchMedia("(prefers-color-scheme: dark)");
+const syncAppearance=()=>document.documentElement.classList.toggle("dark",appearance.matches);syncAppearance();appearance.addEventListener("change",syncAppearance);
 function App() {
 	const [snapshot, setSnapshot] = useState<Snapshot>();
 	const [error, setError] = useState("");
@@ -127,7 +136,7 @@ function App() {
 				return stream as unknown as Stream;
 			},
 			send: (peerId, message) => command({ action: "signal", peerId, message }),
-			update: setScreen,
+			update: (s)=>{setScreen(s);if(s.status==="idle"&&s.error)setError(s.error);},
 		});
 		media.current = controller;
 		let live = true,
@@ -148,7 +157,9 @@ function App() {
 							event.data.peerId as string,
 							event.data.message as unknown as Signal,
 						);
-					if (event.kind === "transferError")
+					if(event.kind === "unpaired") { void media.current?.peerRevoked(String(event.data.peerId)); if(event.data.remote!==false)setError("The other device removed this pairing."); }
+                    if(event.kind === "pairRejected") setError("The other device declined pairing.");
+                    if (event.kind === "transferError")
 						setError(String(event.data.error));
 				}
 				const shared = await window.lyra.takeSharedFiles();
@@ -232,32 +243,24 @@ function App() {
 				</p>
 			</div>
 			<div className="actions">
-				<select
-					aria-label="Destination device"
-					value={selected}
-					onChange={(e) => setSelected(e.target.value)}
-				>
-					<option value="">Select device</option>
-					{peers.map((p) => (
-						<option key={p.device.id} value={p.device.id}>
-							{p.device.name}
-						</option>
-					))}
-				</select>
-				<button
+                <Select value={selected||null} onValueChange={(value)=>setSelected(value||"")}>
+                    <SelectTrigger size="sm" aria-label="Destination device"><SelectValue placeholder="Select device">{peers.find(p=>p.device.id===selected)?.device.name}</SelectValue></SelectTrigger>
+                    <SelectContent>{peers.map(p=><SelectItem key={p.device.id} value={p.device.id}>{p.device.name}</SelectItem>)}</SelectContent>
+                </Select>
+				<UiButton
 					onClick={() =>
 						run(async () => setFiles(await window.lyra.chooseFiles()))
 					}
 				>
 					Choose files
-				</button>
-				<button
-					className="primary"
+				</UiButton>
+				<UiButton
+					className="primary" variant="default"
 					disabled={!selected || !files.length || busy}
 					onClick={send}
 				>
 					Send <Icon name="arrow" />
-				</button>
+				</UiButton>
 			</div>
 		</section>
 	);
@@ -272,14 +275,14 @@ function App() {
 				</div>
 				<nav>
 					{["devices", "transfers", "settings"].map((t) => (
-						<button
+						<UiButton
 							key={t}
 							className={tab === t ? "active" : ""}
 							onClick={() => setTab(t)}
 						>
 							<Icon name={t} />
 							{t[0].toUpperCase() + t.slice(1)}
-						</button>
+						</UiButton>
 					))}
 				</nav>
 				<div className="local-device">
@@ -291,47 +294,46 @@ function App() {
 				<header>
 					<h1>{tab[0].toUpperCase() + tab.slice(1)}</h1>
 					{tab === "devices" && (
-						<button className="primary" onClick={() => setPairing(true)}>
+						<UiButton className="primary" variant="default" onClick={() => setPairing(true)}>
 							<Icon name="plus" />
 							Add device
-						</button>
+						</UiButton>
 					)}
 				</header>
 				{error && (
 					<div className="error" role="alert">
 						<span>{error}</span>
-						<button onClick={() => setError("")}>Dismiss</button>
+						<UiButton variant="outline" onClick={() => setError("")}>Dismiss</UiButton>
 					</div>
 				)}
-				{(snapshot?.pairings ?? []).map((p) => (
+				{(snapshot?.pairings ?? []).filter(p=>!p.approved||p.outbound).map((p) => (
 					<section className="approval" key={p.id}>
 						<div>
 							<h2>
 								{p.outbound
-									? "Waiting for approval"
+									? p.approved ? "Pairing…" : "Waiting for approval"
 									: `Pair with ${p.device.name}?`}
 							</h2>
-							<p>Compare this code on both devices.</p>
-							<strong className="verification">{p.code}</strong>
+							{!p.approved && <><p>Compare this code on both devices.</p><strong className="verification">{p.code}</strong></>}
 						</div>
 						<div className="actions">
 							{!p.outbound && (
-								<button
-									className="primary"
+								<UiButton
+									className="primary" variant="default"
 									onClick={() =>
 										run(() => command({ action: "approvePair", id: p.id }))
 									}
 								>
 									Codes match · Pair
-								</button>
+								</UiButton>
 							)}
-							<button
+							<UiButton
 								onClick={() =>
 									run(() => command({ action: "rejectPair", id: p.id }))
 								}
 							>
 								Cancel
-							</button>
+							</UiButton>
 						</div>
 					</section>
 				))}
@@ -357,26 +359,26 @@ function App() {
 						<div className="actions">
 							{screen.status === "incoming" ? (
 								<>
-									<button
-										className="primary"
+									<UiButton
+										className="primary" variant="default"
 										onClick={() => run(() => media.current!.accept())}
 									>
 										Allow
-									</button>
-									<button onClick={() => run(() => media.current!.reject())}>
+									</UiButton>
+									<UiButton variant="outline" onClick={() => run(() => media.current!.reject())}>
 										Decline
-									</button>
+									</UiButton>
 								</>
 							) : (
 								<>
 									{screen.status === "viewing" && (
-										<button onClick={() => viewer.current?.focus()}>
+										<UiButton variant="outline" onClick={() => viewer.current?.focus()}>
 											Open viewer
-										</button>
+										</UiButton>
 									)}
-									<button onClick={() => run(() => media.current!.stop())}>
+									<UiButton variant="outline" onClick={() => run(() => media.current!.stop())}>
 										Stop
-									</button>
+									</UiButton>
 								</>
 							)}
 						</div>
@@ -390,9 +392,9 @@ function App() {
 								<Icon name="devices" />
 								<h2>Connect your first device</h2>
 								<p>Scan this computer’s code with Lyra on your phone.</p>
-								<button onClick={() => setPairing(true)}>
+								<UiButton variant="outline" onClick={() => setPairing(true)}>
 									Show pairing code <Icon name="arrow" />
-								</button>
+								</UiButton>
 							</div>
 						) : (
 							<div className="device-list">
@@ -401,7 +403,7 @@ function App() {
 										className={`device-row ${selected === p.device.id ? "selected" : ""}`}
 										key={p.device.id}
 									>
-										<button
+										<UiButton
 											className="device-select"
 											onClick={() => setSelected(p.device.id)}
 										>
@@ -418,24 +420,24 @@ function App() {
 												<strong>{p.device.name}</strong>
 												<small>{p.online ? "Connected" : "Offline"}</small>
 											</span>
-										</button>
+										</UiButton>
 										<div className="actions">
-											<button
+											<UiButton
 												disabled={!p.online}
 												onClick={() =>
 													run(() => media.current!.share(p.device.id))
 												}
 											>
 												Share screen
-											</button>
-											<button
+											</UiButton>
+											<UiButton
 												disabled={!p.online}
 												onClick={() =>
 													run(() => media.current!.view(p.device.id))
 												}
 											>
 												View screen
-											</button>
+											</UiButton>
 										</div>
 									</article>
 								))}
@@ -452,7 +454,7 @@ function App() {
 									.map((d) => (
 										<div className="setting-row" key={d.id}>
 											<span>{d.name}</span>
-											<button onClick={() => connect(d)}>Pair</button>
+											<UiButton variant="outline" onClick={() => connect(d)}>Pair</UiButton>
 										</div>
 									))}
 							</>
@@ -480,14 +482,14 @@ function App() {
 										{t.state === "finalizing" ? "Saving to Downloads" : t.state}
 									</p>
 									{!["complete", "cancelled"].includes(t.state) && (
-										<progress value={t.offset} max={t.size || 1} />
+										<Progress value={100*t.offset/(t.size||1)} />
 									)}{" "}
 									{t.error && <p className="danger-text">{t.error}</p>}
 								</div>
 								<div className="actions">
 									{t.state === "offered" && (
-										<button
-											className="primary"
+										<UiButton
+											className="primary" variant="default"
 											onClick={() =>
 												run(() =>
 													command({ action: "acceptTransfer", id: t.id }),
@@ -495,30 +497,30 @@ function App() {
 											}
 										>
 											Accept
-										</button>
+										</UiButton>
 									)}
 									{t.direction === "send" && t.state === "paused" && (
-										<button
+										<UiButton
 											onClick={() =>
 												run(() => command({ action: "resume", id: t.id }))
 											}
 										>
 											Resume
-										</button>
+										</UiButton>
 									)}
 									{!["complete", "cancelled"].includes(t.state) && (
-										<button
+										<UiButton
 											onClick={() =>
 												run(() => command({ action: "cancel", id: t.id }))
 											}
 										>
 											Cancel
-										</button>
+										</UiButton>
 									)}
 									{t.direction === "receive" && t.state === "complete" && (
-										<button onClick={() => run(() => window.lyra.reveal(t.id))}>
+										<UiButton variant="outline" onClick={() => run(() => window.lyra.reveal(t.id))}>
 											Show file
-										</button>
+										</UiButton>
 									)}
 								</div>
 							</article>
@@ -534,41 +536,33 @@ function App() {
 						<h2 className="section-label">General</h2>
 						<label className="setting-row">
 							<span>Start at login</span>
-							<input
-								type="checkbox"
-								checked={login}
-								onChange={(e) => {
-									setLogin(e.target.checked);
+							<Switch checked={login} onCheckedChange={(checked) => {
+									setLogin(checked);
 									run(() =>
-										window.lyra.settings({ startAtLogin: e.target.checked }),
+										window.lyra.settings({ startAtLogin: checked }),
 									);
-								}}
-							/>
+								}} />
 						</label>
 						<label className="setting-row">
 							<span>Automatically accept files from paired devices</span>
-							<input
-								type="checkbox"
-								checked={snapshot?.autoAccept ?? false}
-								onChange={(e) =>
+							<Switch checked={snapshot?.autoAccept ?? false} onCheckedChange={(checked) =>
 									run(() =>
 										command({
 											action: "setAutoAccept",
-											enabled: e.target.checked,
+											enabled: checked,
 										}),
 									)
-								}
-							/>
-						</label>
+								} />
+						</label><div className="settings-row"><div><h3>Received files</h3><p>{snapshot?.downloads}</p></div><UiButton variant="outline" onClick={()=>run(async()=>{await window.lyra.chooseFolder();})}>Choose folder</UiButton></div>
 						<p className="settings-note">
-							Files save to Downloads. Closing this window keeps transfers
+							Closing this window keeps transfers
 							available.
 						</p>
 						<h2 className="section-label">Paired devices</h2>
 						{peers.map((p) => (
 							<div className="setting-row" key={p.device.id}>
 								<span>{p.device.name}</span>
-								<button
+								<UiButton
 									className="danger-text"
 									onClick={() => {
 										if (confirm(`Remove ${p.device.name}?`))
@@ -578,20 +572,20 @@ function App() {
 									}}
 								>
 									Remove
-								</button>
+								</UiButton>
 							</div>
 						))}
-						<button
+						<UiButton
 							className="disclosure"
 							onClick={() => setAdvanced(!advanced)}
 						>
 							Advanced pairing {advanced ? "−" : "+"}
-						</button>
+						</UiButton>
 						{advanced && (
 							<>
 								<div className="setting-row">
 									<span>Pairing link</span>
-									<button
+									<UiButton
 										onClick={() =>
 											run(() =>
 												navigator.clipboard.writeText(snapshot?.invite || ""),
@@ -599,16 +593,16 @@ function App() {
 										}
 									>
 										Copy link
-									</button>
+									</UiButton>
 								</div>
 								<div className="manual-pair">
-									<input
+									<Input
 										aria-label="Pairing link"
 										placeholder="lyra://pair/…"
 										value={invite}
 										onChange={(e) => setInvite(e.target.value)}
 									/>
-									<button
+									<UiButton
 										disabled={!invite}
 										onClick={() =>
 											run(async () => {
@@ -618,7 +612,7 @@ function App() {
 										}
 									>
 										Connect
-									</button>
+									</UiButton>
 								</div>
 							</>
 						)}
@@ -633,13 +627,13 @@ function App() {
 						aria-label="Pair a device"
 						onClick={(e) => e.stopPropagation()}
 					>
-						<button
+						<UiButton
 							className="modal-close"
 							aria-label="Close pairing"
 							onClick={() => setPairing(false)}
 						>
 							×
-						</button>
+						</UiButton>
 						<h2>Scan to connect</h2>
 						<p>Open Lyra on your phone and tap Scan.</p>
 						{snapshot?.invite && <PairingQr value={snapshot.invite} />}
@@ -653,6 +647,7 @@ function App() {
 		</div>
 	);
 }
+document.documentElement.dataset.viewer=String(new URLSearchParams(location.search).has("viewer"));
 createRoot(document.getElementById("root")!).render(
 	new URLSearchParams(location.search).has("viewer") ? <Viewer /> : <App />,
 );

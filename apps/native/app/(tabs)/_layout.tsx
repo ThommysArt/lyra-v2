@@ -56,8 +56,8 @@ export default function Layout() {
 					}}
 					style={{
 						position: "absolute",
-						left: 0,
-						right: 0,
+						left: "10%",
+						right: "10%",
 						bottom: 0,
 						height: 78,
 					}}

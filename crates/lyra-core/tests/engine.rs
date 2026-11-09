@@ -31,7 +31,7 @@ async fn actual_tls_pair_transfer_restart_and_rejection() {
     let b = engine(&db, "B", &kb).await;
     assert!(a.rpc(&b.device, "ping", json!({})).await.is_err());
     let pair = a
-        .command(json!({"action":"pair","invite":b.invite()}))
+        .command(json!({"action":"pair","device":b.device}))
         .await
         .unwrap();
     let id = pair["id"].as_str().unwrap();
@@ -344,6 +344,142 @@ async fn owns_granted_source_before_returning_to_the_platform() {
         .clone()
         .unwrap();
     assert_eq!(std::fs::read(destination).unwrap(), bytes);
+    a.stop();
+    b.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn qr_pairs_without_code_and_remote_revocation_is_delivered() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "A", &security::random_key()).await;
+    let b = engine(&db, "B", &security::random_key()).await;
+    let pair = a
+        .command(json!({"action":"pair","invite":b.invite()}))
+        .await
+        .unwrap();
+    let p = a.journal.lock().unwrap().pairings[pair["id"].as_str().unwrap()].clone();
+    assert!(b.journal.lock().unwrap().pairings[&p.id].approved);
+    a.finish_pair(p).await.unwrap();
+    assert!(a.snapshot()["pairings"].as_array().unwrap().is_empty());
+    assert!(b.snapshot()["pairings"].as_array().unwrap().is_empty());
+    a.command(json!({"action":"unpair","peerId":b.device.id}))
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if b.snapshot()["peers"].as_array().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(b.rpc(&a.device, "ping", json!({})).await.is_err());
+    a.stop();
+    b.stop();
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejected_discovery_request_clears_both_devices() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "A", &security::random_key()).await;
+    let b = engine(&db, "B", &security::random_key()).await;
+    let pair = a
+        .command(json!({"action":"pair","device":b.device}))
+        .await
+        .unwrap();
+    let id = pair["id"].as_str().unwrap();
+    assert!(!b.journal.lock().unwrap().pairings[id].approved);
+    b.command(json!({"action":"rejectPair","id":id}))
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if a.snapshot()["pairings"].as_array().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(a.snapshot()["peers"].as_array().unwrap().is_empty());
+    a.stop();
+    b.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn custom_download_folder_survives_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let key = security::random_key();
+    let a = engine(&root, "A", &key).await;
+    let folder = root.path().join("chosen");
+    a.command(json!({"action":"setDownloads","path":folder}))
+        .await
+        .unwrap();
+    assert_eq!(a.snapshot()["downloads"], folder.to_string_lossy().as_ref());
+    a.stop();
+    let restarted = engine(&root, "A", &key).await;
+    assert_eq!(restarted.download_dir(), folder.to_string_lossy());
+    restarted.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopped_engine_cannot_overwrite_its_replacement() {
+    let root = tempfile::tempdir().unwrap();
+    let key = security::random_key();
+    let previous = engine(&root, "A", &key).await;
+    previous.stop();
+    let replacement = engine(&root, "A", &key).await;
+    replacement
+        .command(json!({"action":"setAutoAccept","enabled":true}))
+        .await
+        .unwrap();
+    previous.journal.lock().unwrap().auto_accept = false;
+    assert!(previous.save().is_err());
+    replacement.stop();
+    let restarted = engine(&root, "A", &key).await;
+    assert_eq!(restarted.snapshot()["autoAccept"], true);
+    assert_eq!(restarted.device.id, previous.device.id);
+    restarted.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn declined_transfer_reaches_the_sender_and_stays_cancelled() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "A", &security::random_key()).await;
+    let b = engine(&db, "B", &security::random_key()).await;
+    a.command(json!({"action":"pair","invite":b.invite()}))
+        .await
+        .unwrap();
+    let source = da.path().join("offered.bin");
+    std::fs::write(&source, vec![7_u8; 128 * 1024]).unwrap();
+    let result = a
+        .command(json!({"action":"send","peerId":b.device.id,"path":source}))
+        .await
+        .unwrap();
+    let id = result["id"].as_str().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while b.snapshot()["transfers"].as_array().unwrap().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    b.command(json!({"action":"cancel","id":id})).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while a.journal.lock().unwrap().transfers[id].state != "cancelled" {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    assert_eq!(a.journal.lock().unwrap().transfers[id].state, "cancelled");
+    assert_eq!(b.journal.lock().unwrap().transfers[id].state, "cancelled");
     a.stop();
     b.stop();
 }

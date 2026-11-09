@@ -22,8 +22,10 @@ use std::{
     },
 };
 
-pub const CHUNK: usize = 16 * 1024 * 1024;
+pub const CHUNK: usize = 2 * 1024 * 1024;
 pub struct Engine {
+    pub qr_token: String,
+    pub progress: Mutex<BTreeMap<String, u64>>,
     pub config: Config,
     pub device: Device,
     pub address: Mutex<String>,
@@ -83,6 +85,25 @@ impl Engine {
         } else {
             Journal::default()
         };
+        if journal.downloads.is_none() && config.platform != "android" {
+            let dir = PathBuf::from(&config.downloads);
+            if dir.file_name().is_some_and(|n| n == "lyra") {
+                if let Some(parent) = dir.parent() {
+                    for t in journal.transfers.values().filter(|t| {
+                        t.direction == "receive"
+                            && !matches!(t.state.as_str(), "complete" | "cancelled")
+                    }) {
+                        uuid::Uuid::parse_str(&t.id)?;
+                        let name = format!(".lyra-{}.part", t.id);
+                        let old = parent.join(&name);
+                        let new = dir.join(&name);
+                        if old.exists() && !new.exists() {
+                            fs::rename(old, new)?;
+                        }
+                    }
+                }
+            }
+        }
         for t in journal.transfers.values_mut() {
             if t.direction == "send" && !matches!(t.state.as_str(), "complete" | "cancelled") {
                 t.state = "paused".into();
@@ -90,7 +111,12 @@ impl Engine {
             }
         }
         let (shutdown, _) = tokio::sync::watch::channel(false);
+        if let Some(dir) = &journal.downloads {
+            fs::create_dir_all(dir)?;
+        }
         let engine = Arc::new(Self {
+            qr_token: uuid::Uuid::new_v4().to_string(),
+            progress: Mutex::new(BTreeMap::new()),
             address: Mutex::new(device.address.clone()),
             config,
             device,
@@ -126,6 +152,8 @@ impl Engine {
             let mut stop = e.shutdown.subscribe();
             loop {
                 tokio::select! {_=stop.changed()=>break,_=tokio::time::sleep(std::time::Duration::from_secs(3))=>{}}
+                let notices = e.journal.lock().unwrap().notices.clone();
+
                 let pending: Vec<_> = e
                     .journal
                     .lock()
@@ -136,6 +164,12 @@ impl Engine {
                     .cloned()
                     .collect();
                 let mut work = tokio::task::JoinSet::new();
+                for notice in notices {
+                    let e = e.clone();
+                    work.spawn(async move {
+                        let _ = e.deliver_notice(notice).await;
+                    });
+                }
                 for p in pending {
                     let e = e.clone();
                     work.spawn(async move {
@@ -159,13 +193,21 @@ impl Engine {
         Ok(engine)
     }
     pub fn stop(&self) {
-        let _ = self.shutdown.send(true);
+        // Finish an in-progress journal write before a replacement engine starts.
+        // Any older background task that resumes afterwards must not save.
+        {
+            let _journal = self.journal.lock().unwrap();
+            let _ = self.shutdown.send(true);
+        }
         if let Some(d) = self.discovery.lock().unwrap().take() {
             let _ = d.shutdown();
         }
     }
     pub fn save(&self) -> Result<()> {
         let j = self.journal.lock().unwrap();
+        if *self.shutdown.borrow() {
+            bail!("Engine has stopped");
+        }
         storage::atomic_write(
             &PathBuf::from(&self.config.root).join("journal.json"),
             &serde_json::to_vec(&*j)?,
@@ -197,13 +239,21 @@ impl Engine {
                         .or_insert((t.offset, std::time::Instant::now(), 0.0));
                 let elapsed = sample.1.elapsed().as_secs_f64();
                 if elapsed >= 0.2 {
-                    let current = t.offset.saturating_sub(sample.0) as f64 / elapsed;
+                    let position = self
+                        .progress
+                        .lock()
+                        .unwrap()
+                        .get(&t.id)
+                        .copied()
+                        .unwrap_or(t.offset)
+                        .max(t.offset);
+                    let current = position.saturating_sub(sample.0) as f64 / elapsed;
                     sample.2 = if sample.2 == 0.0 {
                         current
                     } else {
-                        sample.2 * 0.35 + current * 0.65
+                        sample.2 * (-elapsed / 3.0).exp() + current * (1.0 - (-elapsed / 3.0).exp())
                     };
-                    sample.0 = t.offset;
+                    sample.0 = position;
                     sample.1 = std::time::Instant::now();
                 }
                 let mut v = serde_json::to_value(t).unwrap();
@@ -216,7 +266,7 @@ impl Engine {
                 v
             })
             .collect();
-        json!({"protocol":1,"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
+        json!({"protocol":1,"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
     }
     pub fn current_device(&self) -> Device {
         let mut d = self.device.clone();
@@ -224,10 +274,73 @@ impl Engine {
         d
     }
     pub fn invite(&self) -> String {
+        let mut invite = serde_json::to_value(self.current_device()).unwrap();
+        invite["pairToken"] = json!(self.qr_token);
         format!(
             "lyra://pair/{}",
-            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&self.current_device()).unwrap())
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&invite).unwrap())
         )
+    }
+    pub fn download_dir(&self) -> String {
+        self.journal
+            .lock()
+            .unwrap()
+            .downloads
+            .clone()
+            .unwrap_or_else(|| self.config.downloads.clone())
+    }
+    pub fn revoke(&self, id: &str, remote: bool) {
+        let mut j = self.journal.lock().unwrap();
+        let existed = j.peers.remove(id).is_some();
+        j.peer_sessions.remove(id);
+        j.pairings.retain(|_, p| p.device.id != id);
+        for t in j
+            .transfers
+            .values_mut()
+            .filter(|t| t.peer_id == id && !matches!(t.state.as_str(), "complete" | "cancelled"))
+        {
+            t.state = "cancelled".into();
+            t.error = Some("Device unpaired".into());
+        }
+        drop(j);
+        self.screen_relays
+            .lock()
+            .unwrap()
+            .retain(|_, r| r.peer != id);
+        if existed {
+            self.event("unpaired", json!({"peerId":id,"remote":remote}));
+        }
+    }
+    async fn deliver_notice(&self, notice: Notice) -> Result<()> {
+        self.rpc(&notice.device, &notice.action, notice.body.clone())
+            .await?;
+        self.journal
+            .lock()
+            .unwrap()
+            .notices
+            .retain(|n| n.id != notice.id);
+        self.save()?;
+        Ok(())
+    }
+    async fn notify(self: &Arc<Self>, device: Device, action: &str, body: Value) -> Result<()> {
+        let notice = Notice {
+            id: uuid::Uuid::new_v4().to_string(),
+            device,
+            action: action.into(),
+            body,
+        };
+        self.journal.lock().unwrap().notices.push(notice.clone());
+        self.save()?;
+        let e = self.clone();
+        tokio::spawn(async move {
+            if let Err(error) = e.deliver_notice(notice).await {
+                e.event(
+                    "noticePending",
+                    json!({"message":format!("Waiting for the other device: {error}")}),
+                );
+            }
+        });
+        Ok(())
     }
     pub fn verify(&self, s: &Signed, action: &str, paired: bool) -> Result<()> {
         s.verify(action)?;
@@ -329,6 +442,9 @@ impl Engine {
             if !j.pairings.contains_key(&p.id) {
                 bail!("Pairing was cancelled");
             }
+            j.peer_sessions.insert(p.device.id.clone(), p.id.clone());
+            j.notices
+                .retain(|n| n.device.id != p.device.id || n.action != "unpair");
             j.peers.insert(
                 p.device.id.clone(),
                 Peer {
@@ -432,14 +548,17 @@ impl Engine {
             }
             "invite" => Ok(json!({"invite":self.invite()})),
             "pair" => {
+                let mut pair_token = Value::Null;
                 let d: Device = if let Some(s) = cmd["invite"].as_str() {
-                    serde_json::from_slice(
+                    let value: Value = serde_json::from_slice(
                         &URL_SAFE_NO_PAD.decode(
                             s.trim()
                                 .strip_prefix("lyra://pair/")
                                 .context("Invalid pairing link")?,
                         )?,
-                    )?
+                    )?;
+                    pair_token = value["pairToken"].clone();
+                    serde_json::from_value(value)?
                 } else {
                     serde_json::from_value(cmd["device"].clone())?
                 };
@@ -451,14 +570,14 @@ impl Engine {
                     id: uuid::Uuid::new_v4().to_string(),
                     device: d.clone(),
                     expires: now() + 300,
-                    approved: false,
+                    approved: !pair_token.is_null(),
                     outbound: true,
                     committed: false,
                 };
                 self.rpc(
                     &d,
                     "pairRequest",
-                    json!({"id":p.id,"device":self.current_device()}),
+                    json!({"id":p.id,"device":self.current_device(),"pairToken":pair_token}),
                 )
                 .await?;
                 self.journal
@@ -467,6 +586,9 @@ impl Engine {
                     .pairings
                     .insert(p.id.clone(), p.clone());
                 self.save()?;
+                if !pair_token.is_null() {
+                    self.finish_pair(p.clone()).await?;
+                }
                 Ok(
                     json!({"id":p.id,"code":security::verification(&self.device.binding(),&d.binding())}),
                 )
@@ -482,24 +604,57 @@ impl Engine {
                     p.approved = true;
                 }
                 self.save()?;
-                Ok(json!({"ok":true}))
-            }
-            "rejectPair" => {
-                self.journal
+                let peer = self
+                    .journal
                     .lock()
                     .unwrap()
                     .pairings
-                    .remove(cmd["id"].as_str().unwrap_or(""));
+                    .get(id)
+                    .map(|p| p.device.clone());
+                if let Some(peer) = peer {
+                    self.notify(peer, "pairApproved", json!({"id":id})).await?;
+                }
+                Ok(json!({"ok":true}))
+            }
+            "rejectPair" => {
+                let id = cmd["id"].as_str().context("Missing pairing")?;
+                let p = self.journal.lock().unwrap().pairings.remove(id);
                 self.save()?;
+                if let Some(p) = p {
+                    self.notify(p.device, "pairReject", json!({"id":id}))
+                        .await?;
+                }
                 Ok(json!({"ok":true}))
             }
             "unpair" => {
                 let id = cmd["peerId"].as_str().context("Missing device")?;
-                {
-                    let mut j = self.journal.lock().unwrap();
-                    j.peers.remove(id);
-                    j.pairings.retain(|_, p| p.device.id != id);
+                let Ok(device) = self.peer(id) else {
+                    return Ok(json!({"ok":true}));
+                };
+                let session = self.journal.lock().unwrap().peer_sessions.get(id).cloned();
+                self.revoke(id, false);
+                self.save()?;
+                self.notify(device, "unpair", json!({"sessionId":session}))
+                    .await?;
+                Ok(json!({"ok":true}))
+            }
+            "setDownloads" => {
+                let dir = cmd["path"].as_str().context("Missing folder")?;
+                if self.journal.lock().unwrap().transfers.values().any(|t| {
+                    t.direction == "receive"
+                        && !matches!(t.state.as_str(), "complete" | "cancelled")
+                }) {
+                    bail!("Finish or cancel incoming transfers before changing the folder");
                 }
+                let path = std::path::Path::new(dir);
+                if !path.is_absolute() {
+                    bail!("Choose an absolute folder");
+                }
+                fs::create_dir_all(path)?;
+                let probe = path.join(format!(".lyra-write-{}", uuid::Uuid::new_v4()));
+                fs::write(&probe, [])?;
+                fs::remove_file(probe)?;
+                self.journal.lock().unwrap().downloads = Some(dir.into());
                 self.save()?;
                 Ok(json!({"ok":true}))
             }
@@ -526,6 +681,8 @@ impl Engine {
                     t.state = "queued".into();
                     t.error = None;
                 }
+                self.progress.lock().unwrap().remove(&id);
+                self.transfer_rates.lock().unwrap().remove(&id);
                 let e = self.clone();
                 let transfer_id = id.clone();
                 tokio::spawn(async move {
@@ -562,17 +719,30 @@ impl Engine {
             }
             "cancel" => {
                 let id = cmd["id"].as_str().context("Missing transfer")?;
-                {
+                let peer_id = {
                     let mut j = self.journal.lock().unwrap();
                     let t = j.transfers.get_mut(id).context("Unknown transfer")?;
+                    if t.state == "complete" {
+                        bail!("Transfer already completed");
+                    }
                     t.state = "cancelled".into();
-                }
+                    t.peer_id.clone()
+                };
                 self.save()?;
+                if let Ok(peer) = self.peer(&peer_id) {
+                    self.notify(peer, "cancelTransfer", json!({"id":id}))
+                        .await?;
+                }
                 Ok(json!({"ok":true}))
             }
             "signal" => {
                 let d = self.peer(cmd["peerId"].as_str().context("Missing device")?)?;
-                self.rpc(&d, "signal", cmd["message"].clone()).await
+                if matches!(cmd["message"]["type"].as_str(), Some("stop" | "reject")) {
+                    self.notify(d, "signal", cmd["message"].clone()).await?;
+                    Ok(json!({"ok":true}))
+                } else {
+                    self.rpc(&d, "signal", cmd["message"].clone()).await
+                }
             }
             _ => bail!("Unknown command"),
         }

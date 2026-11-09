@@ -1,5 +1,6 @@
+import {Text} from "../../features/text";
 import { useState, useEffect } from "react";
-import { View, Text, Pressable } from "react-native";
+import { View,  Pressable } from "react-native";
 import { useRouter } from "expo-router";
 import { useLyra } from "../../features/lyra";
 import { Page, Button, Symbol, useTheme } from "../../features/ui";

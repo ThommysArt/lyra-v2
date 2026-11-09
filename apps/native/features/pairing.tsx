@@ -1,5 +1,6 @@
+import {Text} from "./text";
 import React, { memo, useRef, useState } from "react";
-import { Modal, View, Text, Pressable, StyleSheet } from "react-native";
+import { Modal, View,  Pressable, StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import Svg, { Rect, G } from "react-native-svg";
@@ -82,8 +83,7 @@ export function MyCode({
 					{snapshot?.invite && <PairingQr value={snapshot.invite} />}
 					<Text style={s.h2}>{snapshot?.device.name}</Text>
 					<Text style={[s.body, { textAlign: "center", maxWidth: 280 }]}>
-						Scan this code on another device, then compare the verification
-						code.
+						Scan this code on your other device to pair automatically.
 					</Text>
 				</View>
 			</View>
@@ -99,7 +99,7 @@ export function Scanner({
 }) {
 	const { s, colors } = useTheme();
 
-	const { setInvite } = useLyra();
+	const { run, connect } = useLyra();
 	const locked = useRef(false);
 	const insets = useSafeAreaInsets();
 	return (
@@ -120,7 +120,7 @@ export function Scanner({
 							if (locked.current || !result.data.startsWith("lyra://pair/"))
 								return;
 							locked.current = true;
-							setInvite(result.data);
+							run(() => connect(result.data));
 							onClose();
 						}}
 					/>
@@ -197,13 +197,13 @@ export function PairApprovals() {
 					>
 						<Text style={s.h2}>
 							{p.outbound
-								? "Waiting for approval"
+								? p.approved ? "Pairing…" : "Waiting for approval"
 								: `Pair with ${p.device.name}?`}
 						</Text>
 						<Text style={[s.body, { marginTop: 8 }]}>
-							Compare this code on both devices.
+							{p.approved ? "Connecting to your device…" : "Compare this code on both devices."}
 						</Text>
-						<Text style={s.verification}>{p.code}</Text>
+						{!p.approved && <Text style={s.verification}>{p.code}</Text>}
 						<View style={s.actions}>
 							{!p.outbound && (
 								<Button

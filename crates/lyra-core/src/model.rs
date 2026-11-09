@@ -55,6 +55,12 @@ pub struct Transfer {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Journal {
+    #[serde(default)]
+    pub peer_sessions: BTreeMap<String, String>,
+    #[serde(default)]
+    pub downloads: Option<String>,
+    #[serde(default)]
+    pub notices: Vec<Notice>,
     pub peers: BTreeMap<String, Peer>,
     pub pairings: BTreeMap<String, Pairing>,
     pub transfers: BTreeMap<String, Transfer>,
@@ -79,4 +85,12 @@ pub struct Config {
     pub advertised_host: Option<String>,
     #[serde(default)]
     pub disable_discovery: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Notice {
+    pub id: String,
+    pub device: Device,
+    pub action: String,
+    pub body: Value,
 }

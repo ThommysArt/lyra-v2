@@ -54,7 +54,7 @@ fn hash_reader(mut f: std::fs::File) -> Result<(u64, String)> {
 impl Engine {
     fn partial(&self, id: &str) -> Result<PathBuf> {
         uuid::Uuid::parse_str(id)?;
-        Ok(PathBuf::from(&self.config.downloads).join(format!(".lyra-{id}.part")))
+        Ok(PathBuf::from(&self.download_dir()).join(format!(".lyra-{id}.part")))
     }
     pub async fn send_file(
         self: &Arc<Self>,
@@ -202,40 +202,81 @@ impl Engine {
                 position += want as u64;
             }
         });
+        use futures_util::{stream::FuturesOrdered, StreamExt};
+        let window = remote["pipeline"].as_u64().unwrap_or(1).clamp(1, 2) as usize;
+        let mut uploads = FuturesOrdered::new();
+        let mut queued = offset;
         while offset < size {
-            self.check_cancel(&id)?;
-            let want = chunk_size.min((size - offset) as usize);
-            let (buffer, hash) = chunks.recv().await.context("Source reader stopped")??;
-            let auth = Signed::for_peer(
-                &self.signing,
-                &peer.id,
-                "chunk",
-                json!({"id":id,"offset":offset,"hash":hash}),
-            );
-            let response = client
-                .put(format!("{}/chunk/{}/{}", peer.address, id, offset))
-                .header("x-lyra-auth", security::encode(serde_json::to_vec(&auth)?))
-                .body(buffer)
-                .send()
-                .await?;
-            let status = response.status();
-            let result: Value = response.json().await?;
-            if !status.is_success() {
-                bail!(
-                    "{}",
-                    result["error"].as_str().unwrap_or("Receiver write failed")
+            while queued < size && uploads.len() < window {
+                self.check_cancel(&id)?;
+                let want = chunk_size.min((size - queued) as usize);
+                let upload_offset = queued;
+                queued += want as u64;
+                let (buffer, hash) = chunks.recv().await.context("Source reader stopped")??;
+                let auth = Signed::for_peer(
+                    &self.signing,
+                    &peer.id,
+                    "chunk",
+                    json!({"id":id,"offset":upload_offset,"hash":hash}),
                 );
+                let engine = self.clone();
+                let client = client.clone();
+                let address = peer.address.clone();
+                let upload_id = id.clone();
+                uploads.push_back(async move {
+                    let progress_engine = engine;
+                    let progress_id = upload_id.clone();
+                    let base = upload_offset;
+                    let body = futures_util::stream::unfold(
+                        (axum::body::Bytes::from(buffer), base),
+                        move |(mut remaining, position)| {
+                            let engine = progress_engine.clone();
+                            let id = progress_id.clone();
+                            async move {
+                                if remaining.is_empty() {
+                                    return None;
+                                }
+                                let bytes = remaining.split_to(remaining.len().min(64 * 1024));
+                                let next = position + bytes.len() as u64;
+                                {
+                                    let mut progress = engine.progress.lock().unwrap();
+                                    let p = progress.entry(id).or_default();
+                                    *p = (*p).max(next);
+                                }
+                                Some((Ok::<_, std::io::Error>(bytes), (remaining, next)))
+                            }
+                        },
+                    );
+                    let response = client
+                        .put(format!("{}/chunk/{}/{}", address, upload_id, upload_offset))
+                        .header("x-lyra-auth", security::encode(serde_json::to_vec(&auth)?))
+                        .body(reqwest::Body::wrap_stream(body))
+                        .send()
+                        .await?;
+                    let status = response.status();
+                    let result: Value = response.json().await?;
+                    if !status.is_success() {
+                        bail!(
+                            "{}",
+                            result["error"].as_str().unwrap_or("Receiver write failed")
+                        );
+                    }
+                    let checkpoint = result["offset"]
+                        .as_u64()
+                        .context("Missing receiver checkpoint")?;
+                    if checkpoint != upload_offset + want as u64 {
+                        bail!("Invalid receiver checkpoint");
+                    }
+                    Ok::<u64, anyhow::Error>(checkpoint)
+                });
             }
-            let checkpoint = result["offset"]
-                .as_u64()
-                .context("Missing receiver checkpoint")?;
-            if checkpoint != offset + want as u64 {
-                bail!("Invalid receiver checkpoint");
-            }
-            offset = checkpoint;
+            offset = uploads.next().await.context("Upload pipeline ended")??;
             {
                 let mut j = self.journal.lock().unwrap();
                 let t = j.transfers.get_mut(&id).unwrap();
+                if t.state == "cancelled" {
+                    bail!("Transfer cancelled");
+                }
                 t.offset = offset;
                 t.state = "sending".into();
             }
@@ -294,6 +335,7 @@ impl Engine {
             }
             let mut value = serde_json::to_value(t)?;
             value["maxChunkSize"] = json!(CHUNK);
+            value["pipeline"] = json!(2);
             return Ok(value);
         }
         let t = {
@@ -341,6 +383,7 @@ impl Engine {
         {
             let mut value = serde_json::to_value(t)?;
             value["maxChunkSize"] = json!(CHUNK);
+            value["pipeline"] = json!(2);
             Ok(value)
         }
     }
@@ -353,6 +396,23 @@ impl Engine {
     ) -> Result<Value> {
         if bytes.is_empty() || bytes.len() > CHUNK {
             bail!("Invalid chunk size");
+        }
+        // The next authenticated body can arrive while the previous body is being
+        // written. Commit only contiguous offsets and never acknowledge before sync.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            let ready = {
+                let j = self.journal.lock().unwrap();
+                let t = j.transfers.get(id).context("Unknown transfer")?;
+                t.offset >= offset || t.state == "cancelled"
+            };
+            if ready {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                bail!("Previous chunk did not commit");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
         let lock = {
             self.receiving
@@ -472,7 +532,7 @@ impl Engine {
             // file stays private until the platform publishes it to Downloads.
             #[cfg(unix)]
             {
-                let parent = PathBuf::from(&self.config.downloads);
+                let parent = PathBuf::from(&self.download_dir());
                 tokio::task::spawn_blocking(move || std::fs::File::open(parent)?.sync_all())
                     .await??;
             }
@@ -488,7 +548,7 @@ impl Engine {
         let dest = if let Some(existing) = &t.destination {
             PathBuf::from(existing)
         } else {
-            storage::destination(Path::new(&self.config.downloads), &t.name, id)?
+            storage::destination(Path::new(&self.download_dir()), &t.name, id)?
         };
         {
             let mut j = self.journal.lock().unwrap();
@@ -511,7 +571,7 @@ impl Engine {
         }
         #[cfg(unix)]
         {
-            let parent = PathBuf::from(&self.config.downloads);
+            let parent = PathBuf::from(&self.download_dir());
             tokio::task::spawn_blocking(move || std::fs::File::open(parent)?.sync_all()).await??;
         }
         {

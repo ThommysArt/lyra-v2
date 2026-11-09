@@ -139,7 +139,7 @@ function startEngine() {
 			JSON.stringify({
 				config: {
 					root: path.join(app.getPath("userData"), "engine"),
-					downloads: app.getPath("downloads"),
+					downloads: path.join(app.getPath("downloads"),"lyra"),
 					name: os.hostname(),
 					platform: process.platform,
 					port:
@@ -183,6 +183,7 @@ async function makeWindow() {
 		icon: path.join(__dirname, "../resources/icons/256x256.png"),
 		show: !process.argv.includes("--hidden"),
 		webPreferences: {
+            backgroundThrottling: false,
 			preload: path.join(__dirname, "preload.cjs"),
 			contextIsolation: true,
 			nodeIntegration: false,
@@ -212,14 +213,15 @@ async function makeWindow() {
 			overrideBrowserWindowOptions: {
 				frame: false,
 				roundedCorners: true,
-				transparent: process.platform === "linux",
+				transparent: true,
 				autoHideMenuBar: true,
-				backgroundColor: process.platform === "linux" ? "#00000000" : "#090909",
+				backgroundColor: "#00000000",
 				width: 440,
 				height: 760,
 				minWidth: 260,
 				minHeight: 240,
 				webPreferences: {
+            backgroundThrottling: false,
 					preload: path.join(__dirname, "preload.cjs"),
 					contextIsolation: true,
 					nodeIntegration: false,
@@ -312,6 +314,10 @@ ipcMain.handle("lyra:command", async (event, cmd) => {
 function checkSender(event) {
 	if (event.sender !== window?.webContents) throw new Error("Invalid window");
 }
+ipcMain.handle("lyra:folder",async(event)=>{
+ checkSender(event);const result=await dialog.showOpenDialog(window,{properties:["openDirectory","createDirectory"]});if(result.canceled)return null;
+ await command({action:"setDownloads",path:result.filePaths[0]});return result.filePaths[0];
+});
 ipcMain.handle("lyra:files", async (event) => {
 	checkSender(event);
 	const result = await dialog.showOpenDialog(window, {
@@ -412,8 +418,8 @@ ipcMain.handle("lyra:viewer-size", (event, value) => {
 	const current = target.getBounds();
 	const area = screen.getDisplayMatching(current).workArea;
 	const ratio = width / height;
-	const margin = phone ? 48 : 24;
-	const top = 72;
+	const margin = phone ? 18 : 0;
+	const top = 58;
 	let h = Math.min(area.height * 0.86, phone ? 860 : 720),
 		w = (h - top - margin) * ratio + margin;
 	if (w > area.width * 0.85) {

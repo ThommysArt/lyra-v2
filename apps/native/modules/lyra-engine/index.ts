@@ -1,6 +1,9 @@
 import { requireNativeModule } from "expo";
 export default requireNativeModule("LyraEngine") as {
-	startScreenAsync(target: string): Promise<void>;
+	receiveFolderAsync():Promise<string>;
+ chooseReceiveFolderAsync():Promise<string>;
+ resetReceiveFolderAsync():Promise<string>;
+ startScreenAsync(target: string): Promise<void>;
  stopScreenAsync(sessionId: string): Promise<void>;
  screenStatusAsync(): Promise<string>;
  requestPermissionsAsync(): Promise<{ granted: boolean }>;

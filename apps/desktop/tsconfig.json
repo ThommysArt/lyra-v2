@@ -14,7 +14,14 @@
     "esModuleInterop": true,
     "types": [
       "vite/client"
-    ]
+    ],
+    "baseUrl": ".",
+    "paths": {
+      "@/*": [
+        "./renderer/*"
+      ]
+    },
+    "ignoreDeprecations": "6.0"
   },
   "include": [
     "renderer",
