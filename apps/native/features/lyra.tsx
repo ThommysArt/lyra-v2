@@ -7,7 +7,7 @@ import React, {
 } from "react";
 import { AppState, Linking, Dimensions, PixelRatio } from "react-native";
 import * as Crypto from "expo-crypto";
-import * as DocumentPicker from "expo-document-picker";
+
 import {
 	mediaDevices,
 	RTCPeerConnection,
@@ -22,7 +22,12 @@ import {
 	type Stream,
 	type Signal,
 } from "@lyra-v2/protocol/screen";
+export type SendItem = { uri: string; name: string; kind?: import("@lyra-v2/protocol").ContentKind; size?: number };
 type ContextValue = {
+ composerVisible: boolean;
+ closeComposer: () => void;
+ shared: SendItem[];
+ sendItems: (peerId: string, items: SendItem[]) => Promise<void>;
 	snapshot?: Snapshot;
 	running: boolean;
 	error: string;
@@ -56,8 +61,9 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 	const [selected, setSelected] = useState("");
 	const [invite, setInvite] = useState("");
 	const [screen, setScreen] = useState<ScreenState>({ status: "idle" });
-	const [shared, setShared] = useState<{ uri: string; name: string }[]>([]);
-	const [fullscreen, setFullscreen] = useState(false);
+	const [shared, setShared] = useState<SendItem[]>([]);
+	const [composerVisible, setComposerVisible] = useState(false);
+ const [fullscreen, setFullscreen] = useState(false);
 	const media = useRef<ScreenController | null>(null);
 	const command = async (c: Command) => {
 		const value = JSON.parse(await Native.commandAsync(JSON.stringify(c)));
@@ -83,26 +89,17 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 		);
 		setInvite("");
 	};
-	const sendFiles = async (peerId?: string) => {
-		const destination = peerId ?? selected;
-		if (!destination) throw new Error("Select a device first");
-		let files = shared;
-		if (!files.length) {
-			const result = await DocumentPicker.getDocumentAsync({
-				multiple: true,
-				copyToCacheDirectory: false,
-			});
-			if (result.canceled) return;
-			files = result.assets.map((f) => ({ uri: f.uri, name: f.name }));
-		}
-		for (const file of files) {
-			const result = JSON.parse(
-				await Native.sendUriAsync(destination, file.uri, file.name),
-			);
-			if (result.error) throw new Error(result.error);
-		}
-		setShared([]);
-	};
+ const sendFiles = async (peerId?: string) => {
+  if (peerId) setSelected(peerId);
+  setComposerVisible(true);
+ };
+ const sendItems = async (peerId: string, items: SendItem[]) => {
+  for (const file of items) {
+   const result = JSON.parse(await Native.sendUriAsync(peerId,file.uri,file.name,file.kind ?? "file"));
+   if (result.error) throw new Error(result.error);
+   setShared(previous=>previous.filter(f=>f.uri!==file.uri));
+  }
+ };
 	useEffect(() => {
 		let live = true,
 			fetching = false,
@@ -221,6 +218,7 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 	return (
 		<Lyra.Provider
 			value={{
+				composerVisible, closeComposer: () => setComposerVisible(false), shared, sendItems,
 				snapshot,
 				running,
 				error,

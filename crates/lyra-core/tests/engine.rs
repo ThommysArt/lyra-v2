@@ -483,3 +483,31 @@ async fn declined_transfer_reaches_the_sender_and_stays_cancelled() {
     a.stop();
     b.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_chunk_is_idempotent_and_text_kind_is_preserved() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "A", &security::random_key()).await;
+    let b = engine(&db, "B", &security::random_key()).await;
+    let bytes = b"Some shared text";
+    let id = uuid::Uuid::new_v4().to_string();
+    b.command(json!({"action":"setAutoAccept","enabled":true}))
+        .await
+        .unwrap();
+    b.receive_offer(&a.device.id,json!({"id":id,"name":"Text.txt","kind":"text","size":bytes.len(),"hash":security::digest(bytes)})).await.unwrap();
+    let first = b.receive_chunk(&a.device.id, &id, 0, bytes).await.unwrap();
+    let duplicate = b.receive_chunk(&a.device.id, &id, 0, bytes).await.unwrap();
+    assert_eq!(first["offset"], duplicate["offset"]);
+    assert_eq!(duplicate["duplicate"], true);
+    assert!(b
+        .receive_chunk(&a.device.id, &id, 0, b"Different text!!")
+        .await
+        .is_err());
+    b.complete_receive(&a.device.id, &id).await.unwrap();
+    let t = b.journal.lock().unwrap().transfers[&id].clone();
+    assert_eq!(t.kind, "text");
+    assert_eq!(std::fs::read(t.destination.unwrap()).unwrap(), bytes);
+    a.stop();
+    b.stop();
+}

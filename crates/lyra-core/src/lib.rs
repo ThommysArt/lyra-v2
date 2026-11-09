@@ -38,6 +38,7 @@ pub struct Engine {
     pub sequence: AtomicU64,
     pub replay: Mutex<BTreeMap<String, u64>>,
     pub clients: Mutex<BTreeMap<String, reqwest::Client>>,
+    pub receive_activity: Mutex<BTreeMap<String, tokio::time::Instant>>,
     pub transfer_started: Mutex<BTreeMap<String, (u64, std::time::Instant)>>,
     pub transfer_rates: Mutex<BTreeMap<String, (u64, std::time::Instant, f64)>>,
     pub screen_relays: Mutex<BTreeMap<String, screen::Relay>>,
@@ -130,6 +131,7 @@ impl Engine {
             replay: Mutex::new(BTreeMap::new()),
             clients: Mutex::new(BTreeMap::new()),
             transfer_rates: Mutex::new(BTreeMap::new()),
+            receive_activity: Mutex::new(BTreeMap::new()),
             transfer_started: Mutex::new(BTreeMap::new()),
             screen_relays: Mutex::new(BTreeMap::new()),
             send_slots: Arc::new(tokio::sync::Semaphore::new(2)),
@@ -670,6 +672,10 @@ impl Engine {
                     .context("Missing native file")?
                     .to_string();
                 let name = cmd["name"].as_str().map(str::to_string);
+                let kind = cmd["kind"].as_str().unwrap_or("file").to_string();
+                if !matches!(kind.as_str(), "file" | "text" | "media" | "folder" | "app") {
+                    bail!("Unknown content type");
+                }
                 // Own SAF descriptors before returning to Java; its original
                 // descriptor may be closed as soon as this command completes.
                 let source = transfer::open_source(std::path::Path::new(&path))?;
@@ -687,10 +693,10 @@ impl Engine {
                 let transfer_id = id.clone();
                 tokio::spawn(async move {
                     if let Err(error) = e
-                        .send_source(peer, path, name, transfer_id.clone(), source)
+                        .send_source(peer, path, name, transfer_id.clone(), source, kind)
                         .await
                     {
-                        e.transfer_error(&transfer_id, &format!("{error:#}"));
+                        e.transfer_error(&transfer_id, &transfer::user_error(&error));
                     }
                 });
                 Ok(json!({"id":id}))
@@ -704,7 +710,7 @@ impl Engine {
                     .get(cmd["id"].as_str().unwrap_or(""))
                     .cloned()
                     .context("Unknown transfer")?;
-                Box::pin(self.command(json!({"action":"send","id":t.id,"path":t.source,"name":t.name,"peerId":t.peer_id}))).await
+                Box::pin(self.command(json!({"action":"send","id":t.id,"path":t.source,"name":t.name,"kind":t.kind,"peerId":t.peer_id}))).await
             }
             "acceptTransfer" => {
                 let id = cmd["id"].as_str().context("Missing transfer")?;

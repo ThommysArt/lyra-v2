@@ -37,6 +37,8 @@ pub struct Pairing {
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Transfer {
+    #[serde(default = "file_kind")]
+    pub kind: String,
     pub id: String,
     pub peer_id: String,
     pub name: String,
@@ -95,4 +97,8 @@ pub struct Notice {
     pub device: Device,
     pub action: String,
     pub body: Value,
+}
+
+fn file_kind() -> String {
+    "file".into()
 }

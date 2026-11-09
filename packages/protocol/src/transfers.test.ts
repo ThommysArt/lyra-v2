@@ -38,6 +38,7 @@ test("speed labels distinguish current throughput and completed averages", () =>
 	assert.equal(transferSpeed(t), "1.0 MB/s");
 	t.state = "complete";
 	assert.equal(transferSpeed(t), "Avg 1.0 MB/s");
+ t.bytesPerSecond=771.254744084;assert.equal(transferSpeed(t),"Avg 771 B/s");
 	t.state = "offered";
 	assert.equal(transferSpeed(t), "");
 });

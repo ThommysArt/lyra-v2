@@ -1,0 +1,129 @@
+{
+  "release": "dev0.0.6",
+  "androidVersionCode": 7,
+  "checks": {
+    "rustUnit": 8,
+    "rustIntegration": 12,
+    "screenSession": 7,
+    "transferFormattingAndPrivacy": 3,
+    "selectionUnit": 2,
+    "clippy": "passed with warnings denied",
+    "rustfmt": "passed",
+    "typescript": "desktop and native passed",
+    "nativeTextGuard": "passed"
+  },
+  "slowLink": {
+    "cases": [
+      {
+        "case": "progressing TLS upload exceeds 30 seconds",
+        "bytes": 16842752,
+        "elapsedMs": 43908.901254,
+        "retries": 0,
+        "integrity": "SHA256 matched"
+      },
+      {
+        "case": "connection dropped during first chunk; automatic retry, no Resume",
+        "retries": 2,
+        "integrity": "SHA256 matched"
+      }
+    ],
+    "environment": "two local native processes, shaped link; not Pixel Wi-Fi"
+  },
+  "selectionUi": {
+    "environment": "real isolated Electron UI + second native TLS engine on Ubuntu",
+    "cases": [
+      "paste text -> stage -> paired TLS send -> exact received UTF-8 bytes",
+      "native folder dialog -> ZIP -> paired TLS send",
+      "completed app-generated archives cleaned; selected source folder retained",
+      "native media selection -> content metadata -> exact PNG bytes",
+      "incoming text metadata -> in-app preview -> explicit Copy"
+    ],
+    "packaged": true,
+    "passed": true
+  },
+  "android": {
+    "release": {
+      "sha256": "f3162f8b732addf92baa41df5530a4bd2f51753cdd2e197ff5fcc5c92e1bad50",
+      "nativeLibraries": 64,
+      "alignmentPassed": true
+    },
+    "development": {
+      "sha256": "5da86685bc9ed62bb7d117562c2eb72c70f3e253a78e0b15b67e9f5dbacd0c91",
+      "nativeLibraries": 64,
+      "alignmentPassed": true
+    },
+    "engineProvenance": {
+      "passed": true,
+      "variants": {
+        "release": {
+          "apkSha256": "f3162f8b732addf92baa41df5530a4bd2f51753cdd2e197ff5fcc5c92e1bad50",
+          "engineSections": {
+            "arm64-v8a": {
+              ".rodata": "a51117253d3e0622e23ff4cdf5bd3bbbe90f5c6135cf5722e362103438399bc2",
+              ".text": "8dc6ff2cf3cf4b6c9018caf3f55b124346be7c9d648f3189acd712e28eb94917"
+            },
+            "x86_64": {
+              ".rodata": "19984acab3e81c0142d5834715ec94a189eafbbd315a18814fe5edf1f02df4b0",
+              ".text": "e9c87e2854437d0f8ffd234415a2603a6bf91ce1e3fe61fa73fa0a4bc3020ee7"
+            }
+          }
+        },
+        "debug": {
+          "apkSha256": "5da86685bc9ed62bb7d117562c2eb72c70f3e253a78e0b15b67e9f5dbacd0c91",
+          "engineSections": {
+            "arm64-v8a": {
+              ".rodata": "a51117253d3e0622e23ff4cdf5bd3bbbe90f5c6135cf5722e362103438399bc2",
+              ".text": "8dc6ff2cf3cf4b6c9018caf3f55b124346be7c9d648f3189acd712e28eb94917"
+            },
+            "x86_64": {
+              ".rodata": "19984acab3e81c0142d5834715ec94a189eafbbd315a18814fe5edf1f02df4b0",
+              ".text": "e9c87e2854437d0f8ffd234415a2603a6bf91ce1e3fe61fa73fa0a4bc3020ee7"
+            }
+          }
+        }
+      }
+    },
+    "signing": "both variants verify; same certificate as dev0.0.5"
+  },
+  "installedDesktop": {
+    "release": "dev0.0.6",
+    "sha256": "bb3f4f4824aa5c1b8491ecbc087a07b8daf52e8a3b444f16aa9ede959e73909a",
+    "identityPreserved": true,
+    "pairedDevicesPreserved": 1,
+    "rendererErrors": [],
+    "packaged": true,
+    "running": true
+  },
+  "packages": [
+    {
+      "name": "Lyra-dev0.0.6-android-universal-development.apk",
+      "bytes": 262065068,
+      "sha256": "5da86685bc9ed62bb7d117562c2eb72c70f3e253a78e0b15b67e9f5dbacd0c91"
+    },
+    {
+      "name": "Lyra-dev0.0.6-android-universal.apk",
+      "bytes": 163942709,
+      "sha256": "f3162f8b732addf92baa41df5530a4bd2f51753cdd2e197ff5fcc5c92e1bad50"
+    },
+    {
+      "name": "Lyra-dev0.0.6-linux-x64.AppImage",
+      "bytes": 138123531,
+      "sha256": "bb3f4f4824aa5c1b8491ecbc087a07b8daf52e8a3b444f16aa9ede959e73909a"
+    },
+    {
+      "name": "Lyra-dev0.0.6-linux-x64.deb",
+      "bytes": 135650718,
+      "sha256": "0bc4ca835ca1c0780daaeab3a8c3deeda881f61865b3e4c55ef6b23a7eebe43f"
+    },
+    {
+      "name": "Lyra-dev0.0.6-linux-x64.tar.gz",
+      "bytes": 139352144,
+      "sha256": "6bcaf5cd96ce692ac7173c03a662666c22086947c705d63627201fab0996fa33"
+    }
+  ],
+  "limitations": [
+    "Physical Pixel gestures, pickers and app export not exercised locally",
+    "Synthetic correctness tests do not establish a Pixel throughput improvement",
+    "Windows runtime acceptance remains unverified"
+  ]
+}

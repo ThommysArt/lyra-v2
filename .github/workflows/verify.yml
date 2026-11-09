@@ -34,6 +34,11 @@ jobs:
       - run: pnpm test:native-ui
       - run: pnpm test:screen
       - run: pnpm test:transfers
+      - run: pnpm test:selection
+      - run: node scripts/slow-transfer-smoke.mjs
+        if: runner.os == 'Linux'
+        env:
+          LYRA_ENGINE_BINARY: target/release/lyra-engine
       - run: pnpm --filter desktop package --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

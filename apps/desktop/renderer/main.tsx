@@ -1,5 +1,7 @@
 import {Button as ShadcnButton} from "./components/ui/button";
 import {Select,SelectTrigger,SelectValue,SelectContent,SelectItem} from "./components/ui/select";
+import {Dialog,DialogContent,DialogHeader,DialogTitle} from "./components/ui/dialog";
+import {Textarea} from "./components/ui/textarea";
 import {Input} from "./components/ui/input";
 import {Switch} from "./components/ui/switch";
 import {Progress} from "./components/ui/progress";
@@ -25,11 +27,17 @@ import { PairingQr } from "./components/PairingQr";
 import { Viewer } from "./components/Viewer";
 import logo from "../../../assets/brand/lyra.svg";
 import "./style.css";
+type SelectedContent={path:string;name:string;size:number;kind:string};
 declare global {
 	interface Window {
 		lyra: {
 			command: (cmd: Command) => Promise<any>;
 			chooseFiles: () => Promise<string[]>;
+   pickContent: (kind:string)=>Promise<SelectedContent[]>;
+   stageText: (text:string)=>Promise<SelectedContent>;
+   pasteContent: ()=>Promise<{text:string;files:SelectedContent[]}>;
+   readText: (id:string)=>Promise<string>;
+   copyText: (text:string)=>Promise<void>;
             chooseFolder: () => Promise<string|null>;
 			reveal: (id: string) => Promise<void>;
 			settings: (value?: unknown) => Promise<{ startAtLogin: boolean }>;
@@ -84,6 +92,11 @@ function App() {
 	const [error, setError] = useState("");
 	const [selected, setSelected] = useState("");
 	const [files, setFiles] = useState<string[]>([]);
+ const [fileInfo,setFileInfo]=useState<Record<string,SelectedContent>>({});
+ const [textDraft,setTextDraft]=useState("");
+ const [editingText,setEditingText]=useState(false);
+ const [receivedText,setReceivedText]=useState<string|null>(null);
+ const addItems=(items:SelectedContent[])=>{setFiles(prev=>[...new Set([...prev,...items.map(f=>f.path)])]);setFileInfo(prev=>({...prev,...Object.fromEntries(items.map(f=>[f.path,f]))}));};
 	const [screen, setScreen] = useState<ScreenState>({ status: "idle" });
 	const [tab, setTab] = useState("devices");
 	const [pairing, setPairing] = useState(false);
@@ -224,50 +237,35 @@ function App() {
 			await command({ action: "pair", device });
 			setPairing(false);
 		});
-	const send = () =>
-		run(async () => {
-			if (!selected) throw new Error("Select a device");
-			for (const path of files)
-				await command({ action: "send", peerId: selected, path });
-			setFiles([]);
-			setTab("transfers");
-		});
-	const composer = !!peers.length && (
-		<section className="send-area">
-			<div>
-				<h2>Send files</h2>
-				<p>
-					{files.length
-						? `${files.length} file${files.length === 1 ? "" : "s"} selected`
-						: "Select a device, then choose your files."}
-				</p>
-			</div>
-			<div className="actions">
-                <Select value={selected||null} onValueChange={(value)=>setSelected(value||"")}>
-                    <SelectTrigger size="sm" aria-label="Destination device"><SelectValue placeholder="Select device">{peers.find(p=>p.device.id===selected)?.device.name}</SelectValue></SelectTrigger>
-                    <SelectContent>{peers.map(p=><SelectItem key={p.device.id} value={p.device.id}>{p.device.name}</SelectItem>)}</SelectContent>
-                </Select>
-				<UiButton
-					onClick={() =>
-						run(async () => setFiles(await window.lyra.chooseFiles()))
-					}
-				>
-					Choose files
-				</UiButton>
-				<UiButton
-					className="primary" variant="default"
-					disabled={!selected || !files.length || busy}
-					onClick={send}
-				>
-					Send <Icon name="arrow" />
-				</UiButton>
-			</div>
-		</section>
-	);
+ const send = () => run(async () => {
+  if(!selected)throw new Error("Select a device");
+  let pending=files;
+  if(textDraft.length){const item=await window.lyra.stageText(textDraft);addItems([item]);pending=[...pending,item.path];setTextDraft("");}
+  for(const path of pending){await command({action:"send",peerId:selected,path});setFiles(v=>v.filter(f=>f!==path));}
+  setEditingText(false);setTab("transfers");
+ });
+ const composer=!!peers.length&&<section className="send-area">
+  <div className="selection-composer">
+   <h2>New transfer</h2>
+   <div className="actions">
+    {(["file","media","folder","app"] as const).map(kind=><UiButton key={kind} disabled={busy} onClick={()=>run(async()=>addItems(await window.lyra.pickContent(kind)))}>{kind==="file"?"Choose files":kind==="app"?"App package":kind[0].toUpperCase()+kind.slice(1)}</UiButton>)}
+    <UiButton disabled={busy} onClick={()=>run(async()=>{const clip=await window.lyra.pasteContent();addItems(clip.files);if(clip.text){setTextDraft(v=>v?v+"\n"+clip.text:clip.text);setEditingText(true)}else if(!clip.files.length)throw new Error("The clipboard is empty");})}>Paste</UiButton>
+    <UiButton disabled={busy} onClick={()=>setEditingText(v=>!v)}>Text</UiButton>
+   </div>
+   {editingText&&<Textarea aria-label="Text to send" placeholder="Write or paste text…" value={textDraft} onChange={e=>setTextDraft(e.target.value)} rows={4} disabled={busy}/>}
+   {files.map(path=><div key={path} className="selection-row"><span>{fileInfo[path]?.name??path.split(/[\\/]/).at(-1)}{fileInfo[path]?.size!==undefined&&<small> · {bytes(fileInfo[path].size)}</small>}</span><UiButton size="xs" disabled={busy} onClick={()=>setFiles(v=>v.filter(f=>f!==path))}>Remove</UiButton></div>)}
+   {files.some(f=>fileInfo[f]?.kind==="folder")&&<p>Folders are sent as ZIP archives.</p>}
+  </div>
+  <div className="actions">
+   <Select value={selected||null} onValueChange={value=>setSelected(value||"")}><SelectTrigger size="sm" aria-label="Destination device"><SelectValue placeholder="Select device">{peers.find(p=>p.device.id===selected)?.device.name}</SelectValue></SelectTrigger><SelectContent>{peers.filter(p=>p.confirmed).map(p=><SelectItem key={p.device.id} value={p.device.id}>{p.device.name}</SelectItem>)}</SelectContent></Select>
+   <UiButton variant="default" disabled={!selected||(!files.length&&!textDraft.length)||busy} onClick={send}>Send <Icon name="arrow"/></UiButton>
+  </div>
+ </section>;
 
 	return (
 		<div className="app-shell">
 			<Chrome />
+   <Dialog open={receivedText!==null} onOpenChange={open=>{if(!open)setReceivedText(null)}}><DialogContent><DialogHeader><DialogTitle>Received text</DialogTitle></DialogHeader><Textarea aria-label="Received text" value={receivedText??""} readOnly rows={10}/><UiButton onClick={()=>run(()=>window.lyra.copyText(receivedText??""))}>Copy text</UiButton></DialogContent></Dialog>
 			<aside>
 				<div className="wordmark">
 					<img className="logo-mark" alt="" src={logo} />
@@ -517,7 +515,8 @@ function App() {
 											Cancel
 										</UiButton>
 									)}
-									{t.direction === "receive" && t.state === "complete" && (
+									{t.direction === "receive" && t.state === "complete" && t.kind === "text" && <UiButton onClick={()=>run(async()=>setReceivedText(await window.lyra.readText(t.id)))}>View text</UiButton>}
+         {t.direction === "receive" && t.state === "complete" && (
 										<UiButton variant="outline" onClick={() => run(() => window.lyra.reveal(t.id))}>
 											Show file
 										</UiButton>

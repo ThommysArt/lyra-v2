@@ -1,5 +1,5 @@
 import {Text} from "../../features/text";
-import BottomSheet, {BottomSheetView} from "@gorhom/bottom-sheet";
+import { ReceivedText } from "../../features/received-text";
 import { useState } from "react";
 import { View,  Linking } from "react-native";
 import type { ErrorBoundaryProps } from "expo-router";
@@ -24,13 +24,13 @@ export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
 export default function Transfers() {
 	const { s, colors } = useTheme();
 
-	const [composing, setComposing] = useState(false);
+	const [textId, setTextId] = useState("");
 	const { snapshot, run, command, sendFiles, busy } = useLyra();
 	return (
 		<View style={{flex:1}}><Page
 			title="Transfers"
 			action={
-				<Button title="New transfer" onPress={() => setComposing(!composing)} />
+				<Button title="New transfer" onPress={() => run(() => sendFiles())} />
 			}
 		>
 
@@ -106,35 +106,15 @@ export default function Transfers() {
 							t.state === "complete" &&
 							t.destination?.startsWith("content:") && (
 								<Button
-									title="Open file"
-									onPress={() => run(() => Linking.openURL(t.destination!))}
+									title={t.kind === "text" ? "View text" : "Open file"}
+									onPress={() => t.kind === "text" ? setTextId(t.id) : run(() => Linking.openURL(t.destination!))}
 								/>
 							)}
 					</View>
 				</View>
 			))}
 		</Page>
-			{composing && (<BottomSheet index={0} snapPoints={["42%"]} enablePanDownToClose onClose={()=>setComposing(false)} backgroundStyle={{backgroundColor:colors.surface}} handleIndicatorStyle={{backgroundColor:colors.secondary}}><BottomSheetView style={{gap:12,padding:20,paddingBottom:36}}>
-					<Text style={s.h2}>Send to</Text>
-					{snapshot?.peers
-						.filter((p) => p.confirmed)
-						.map((p) => (
-							<Button
-								key={p.device.id}
-								title={p.device.name}
-								disabled={busy}
-								onPress={() =>
-									run(async () => {
-										await sendFiles(p.device.id);
-										setComposing(false);
-									})
-								}
-							/>
-						))}
-					{!snapshot?.peers.length && (
-						<Text style={s.body}>Pair a device from Devices first.</Text>
-					)}
-</BottomSheetView></BottomSheet>)}
+<ReceivedText id={textId} close={()=>setTextId("")} />
 </View>
-	);
+ );
 }

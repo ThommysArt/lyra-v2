@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 object OpenSources {
  val descriptors=ConcurrentHashMap<String,ParcelFileDescriptor>()
- fun send(context:Context,peerId:String,uri:String,name:String,id:String=java.util.UUID.randomUUID().toString()):JSONObject {
+ fun send(context:Context,peerId:String,uri:String,name:String,id:String=java.util.UUID.randomUUID().toString(),kind:String="file"):JSONObject {
   val parsed=Uri.parse(uri)
   try{context.contentResolver.takePersistableUriPermission(parsed,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){}
   var descriptor=context.contentResolver.openFileDescriptor(parsed,"r")?:throw IllegalStateException("Cannot open selected file")
@@ -41,8 +41,8 @@ object OpenSources {
   }
   return synchronized(this) {
   descriptors.remove(id)?.close();descriptors[id]=descriptor
-  context.getSharedPreferences("lyra-sources",0).edit().putString(id,JSONObject().put("uri",sourceUri).put("name",name).put("peerId",peerId).toString()).apply()
-  try{NativeBridge.call("send","peerId" to peerId,"path" to "/proc/self/fd/${descriptor.fd}","name" to name,"id" to id)}catch(e:Exception){descriptors.remove(id)?.close();throw e}
+  context.getSharedPreferences("lyra-sources",0).edit().putString(id,JSONObject().put("uri",sourceUri).put("name",name).put("peerId",peerId).put("kind",kind).toString()).apply()
+  try{NativeBridge.call("send","peerId" to peerId,"path" to "/proc/self/fd/${descriptor.fd}","name" to name,"id" to id,"kind" to kind)}catch(e:Exception){descriptors.remove(id)?.close();throw e}
   }
  }
  @Synchronized fun releaseFinished(context:Context,snapshot:JSONObject){val transfers=snapshot.getJSONArray("transfers");for(i in 0 until transfers.length()){val t=transfers.getJSONObject(i);if(t.optString("state") in listOf("complete","cancelled","paused")){val id=t.getString("id");descriptors.remove(id)?.close()
@@ -56,6 +56,13 @@ object OpenSources {
 class LyraEngineModule:Module(){
  override fun definition()=ModuleDefinition {
   Name("LyraEngine")
+  AsyncFunction("pickContentAsync"){kind:String,promise:Promise->Selection.pick(appContext.reactContext!!,appContext.currentActivity,kind,promise)}
+  AsyncFunction("pasteContentAsync"){Selection.paste(appContext.reactContext!!)}
+  AsyncFunction("stageTextAsync"){text:String->Selection.text(appContext.reactContext!!,text).toString()}
+  AsyncFunction("listAppsAsync"){Selection.apps(appContext.reactContext!!)}
+  AsyncFunction("exportAppAsync"){id:String->Selection.app(appContext.reactContext!!,id).toString()}
+  AsyncFunction("readTextAsync"){id:String->Selection.readText(appContext.reactContext!!,id)}
+
   AsyncFunction("receiveFolderAsync"){ReceiveFolder.current(appContext.reactContext!!)}
   AsyncFunction("chooseReceiveFolderAsync"){promise:Promise->ReceiveFolder.choose(appContext.reactContext!!,appContext.currentActivity,promise)}
   AsyncFunction("resetReceiveFolderAsync"){appContext.reactContext!!.getSharedPreferences("lyra",0).edit().remove("receiveTree").commit();""}
@@ -77,10 +84,10 @@ class LyraEngineModule:Module(){
    val command=JSONObject(value);val context=appContext.reactContext!!
    if(command.optString("action")=="resume") {
     val id=command.getString("id");val source=context.getSharedPreferences("lyra-sources",0).getString(id,null)
-    if(source!=null){val s=JSONObject(source);JSONObject().put("result",OpenSources.send(context,s.getString("peerId"),s.getString("uri"),s.getString("name"),id)).toString()}else NativeBridge.command(value)
+    if(source!=null){val s=JSONObject(source);JSONObject().put("result",OpenSources.send(context,s.getString("peerId"),s.getString("uri"),s.getString("name"),id,s.optString("kind","file"))).toString()}else NativeBridge.command(value)
    }else{if(!LyraService.running)throw IllegalStateException(LyraService.failure?:"Start Lyra to connect your devices");NativeBridge.command(value)}
   }
-  AsyncFunction("sendUriAsync"){peerId:String,uri:String,name:String->JSONObject().put("result",OpenSources.send(appContext.reactContext!!,peerId,uri,name)).toString()}
+  AsyncFunction("sendUriAsync"){peerId:String,uri:String,name:String,kind:String->JSONObject().put("result",OpenSources.send(appContext.reactContext!!,peerId,uri,name,kind=kind)).toString()}
   AsyncFunction("takeSharedFilesAsync"){val context=appContext.reactContext!!;val prefs=context.getSharedPreferences("lyra-shares",0);val files=prefs.getString("pending","[]")?:"[]";prefs.edit().remove("pending").apply();files}
   AsyncFunction("exportAsync"){id:String->val snapshot=NativeBridge.call("snapshot");val transfers=snapshot.getJSONArray("transfers");var destination:String?=null;for(i in 0 until transfers.length()){val t=transfers.getJSONObject(i);if(t.getString("id")==id&&t.getString("state")=="complete")destination=t.optString("destination")};destination?:throw IllegalStateException("File is not ready")}
  }

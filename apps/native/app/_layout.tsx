@@ -1,3 +1,4 @@
+import { SendComposer } from "../features/send-composer";
 import { ConnectionPrompts } from "../features/prompts";
 import { Stack } from "expo-router";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -24,6 +25,7 @@ export default function Layout() {
 						<Stack.Screen name="(tabs)" />
 					</Stack>
 					<ConnectionPrompts />
+     <SendComposer />
 				</LyraProvider>
 			</SafeAreaProvider>
 		</GestureHandlerRootView>

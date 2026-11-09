@@ -11,6 +11,7 @@ const {
 	desktopCapturer,
 	shell,
 	nativeImage,
+ clipboard,
 } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -34,6 +35,11 @@ app.setName("Lyra");
 if (process.platform === "win32") app.setAppUserModelId("app.lyra.share");
 const waiting = new Map();
 const approvedFiles = new Set();
+const contentMetadata = new Map();
+const {selectionStore,TEXT_LIMIT,textBytes}=require("./selection.cjs");
+const selectionDirectory=path.join(app.getPath("userData"),"sources");
+const selections=selectionStore(selectionDirectory);
+function approveContent(item){approvedFiles.add(item.path);contentMetadata.set(item.path,item);return item;}
 let serial = 0;
 const lock = app.requestSingleInstanceLock();
 if (!lock) app.quit();
@@ -309,6 +315,7 @@ ipcMain.handle("lyra:command", async (event, cmd) => {
 		throw new Error("Invalid command");
 	if (cmd.action === "send" && !approvedFiles.has(cmd.path))
 		throw new Error("Choose this file before sending it");
+	if(cmd.action === "send") {const item=contentMetadata.get(cmd.path);cmd={...cmd,kind:item?.kind??"file",name:item?.name??path.basename(cmd.path)};}
 	return command(cmd);
 });
 function checkSender(event) {
@@ -318,6 +325,26 @@ ipcMain.handle("lyra:folder",async(event)=>{
  checkSender(event);const result=await dialog.showOpenDialog(window,{properties:["openDirectory","createDirectory"]});if(result.canceled)return null;
  await command({action:"setDownloads",path:result.filePaths[0]});return result.filePaths[0];
 });
+ipcMain.handle("lyra:pick-content",async(event,kind)=>{
+ checkSender(event);if(!["file","media","folder","app"].includes(kind))throw new Error("Invalid content type");
+ const result=await dialog.showOpenDialog(window,{properties:kind==="folder"?["openDirectory"]:["openFile","multiSelections"],
+ ...(kind==="media"?{filters:[{name:"Media",extensions:["jpg","jpeg","png","webp","gif","heic","avif","mp4","mov","mkv","webm","mp3","wav","flac","m4a","ogg"]}]}:kind==="app"?{filters:[{name:"App packages",extensions:["apk","apks","exe","msi","AppImage","deb","rpm","dmg","pkg"]}]}:{})});
+ if(result.canceled)return [];
+ const items=[];for(const file of result.filePaths)items.push(approveContent(kind==="folder"?await selections.folder(file):await selections.file(file,kind)));return items;
+});
+ipcMain.handle("lyra:stage-text",async(event,text)=>{checkSender(event);return approveContent(await selections.text(text));});
+ipcMain.handle("lyra:paste",async(event)=>{
+ checkSender(event);const text=clipboard.readText();if(Buffer.byteLength(text)>TEXT_LIMIT)throw new Error("Clipboard text is larger than 256 KB");
+ const image=clipboard.readImage(),files=[];if(!image.isEmpty())files.push(approveContent(await selections.image(image.toPNG())));
+ // Clipboard content is only read on Paste, and is previewed before sending.
+ return {text,files};
+});
+ipcMain.handle("lyra:read-text",async(event,id)=>{
+ checkSender(event);const snapshot=await command({action:"snapshot"});const transfer=snapshot.transfers.find(t=>t.id===id&&t.kind==="text"&&t.direction==="receive"&&t.state==="complete"&&t.size<=TEXT_LIMIT);
+ if(!transfer?.destination)throw new Error("Text is not ready");
+ const handle=await fs.promises.open(transfer.destination,"r");try {const bytes=Buffer.alloc(TEXT_LIMIT+1);const {bytesRead}=await handle.read(bytes,0,bytes.length,0);if(bytesRead>TEXT_LIMIT)throw new Error("Text is too large");return bytes.subarray(0,bytesRead).toString("utf8");}finally{await handle.close();}
+});
+ipcMain.handle("lyra:copy-text",(event,text)=>{checkSender(event);textBytes(text);clipboard.writeText(text);});
 ipcMain.handle("lyra:files", async (event) => {
 	checkSender(event);
 	const result = await dialog.showOpenDialog(window, {
@@ -487,6 +514,13 @@ app
 					advertisedHost = host;
 				}
 				const s = await command({ action: "snapshot" });
+                // Keep prepared archives for resume; remove only app-owned sources
+                // once every transfer using them has reached a terminal state.
+                for(const source of new Set(s.transfers.map(t=>t.source).filter(Boolean))){
+                    if(path.dirname(source)!==selectionDirectory||!/^[-a-f0-9]{36}\.(zip|txt|png)$/.test(path.basename(source)))continue;
+                    if(s.transfers.some(t=>t.source===source&&!["complete","cancelled"].includes(t.state)))continue;
+                    try{await fs.promises.rm(source,{force:true});approvedFiles.delete(source);contentMetadata.delete(source);}catch{}
+                }
 				for (const e of s.events.filter((e) => e.seq > lastEvent)) {
 					lastEvent = e.seq;
 					if (

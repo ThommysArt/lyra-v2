@@ -325,6 +325,10 @@ async fn chunk(
                     bail!("Chunk too large");
                 }
                 body.extend_from_slice(&bytes);
+                e.receive_activity
+                    .lock()
+                    .unwrap()
+                    .insert(id.clone(), tokio::time::Instant::now());
                 let position = offset + body.len() as u64;
                 let mut progress = e.progress.lock().unwrap();
                 let p = progress.entry(id.clone()).or_default();

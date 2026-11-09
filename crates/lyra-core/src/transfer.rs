@@ -78,7 +78,8 @@ impl Engine {
     ) -> Result<()> {
         let source =
             open_source(Path::new(&path)).context("Cannot read the selected source file")?;
-        self.send_source(peer, path, name, id, source).await
+        self.send_source(peer, path, name, id, source, "file".into())
+            .await
     }
     pub(crate) async fn send_source(
         self: &Arc<Self>,
@@ -87,6 +88,7 @@ impl Engine {
         name: Option<String>,
         id: String,
         source: std::fs::File,
+        kind: String,
     ) -> Result<()> {
         let p = PathBuf::from(&path);
         let name = storage::safe_name(&name.unwrap_or_else(|| {
@@ -101,6 +103,7 @@ impl Engine {
                 j.transfers.insert(
                     id.clone(),
                     Transfer {
+                        kind: kind.clone(),
                         id: id.clone(),
                         peer_id: peer.id.clone(),
                         name: name.clone(),
@@ -138,6 +141,7 @@ impl Engine {
             j.transfers.insert(
                 id.clone(),
                 Transfer {
+                    kind: kind.clone(),
                     id: id.clone(),
                     peer_id: peer.id.clone(),
                     name: name.clone(),
@@ -167,7 +171,7 @@ impl Engine {
             .rpc(
                 &peer,
                 "offer",
-                json!({"id":id,"name":name,"size":size,"hash":hash}),
+                json!({"id":id,"name":name,"size":size,"hash":hash,"kind":kind}),
             )
             .await?;
         for _ in 0..600 {
@@ -199,6 +203,15 @@ impl Engine {
             .unwrap_or_else(|| security::client(&peer.fingerprint))?;
         let data_started = std::time::Instant::now();
         let starting_offset = offset;
+        {
+            let mut j = self.journal.lock().unwrap();
+            let t = j.transfers.get_mut(&id).context("Unknown transfer")?;
+            if t.state == "cancelled" {
+                bail!("Transfer cancelled");
+            }
+            t.offset = offset;
+            t.state = "sending".into();
+        }
         let chunk_size = remote["maxChunkSize"]
             .as_u64()
             .unwrap_or(4 * 1024 * 1024)
@@ -252,6 +265,9 @@ impl Engine {
         let mut upload_tasks = Uploads(Vec::new());
         let window = remote["pipeline"].as_u64().unwrap_or(1).clamp(1, 2) as usize;
         let mut uploads = FuturesOrdered::new();
+        // Both requests belong to one ordered stream. A later chunk waiting for
+        // its predecessor must observe that predecessor making progress too.
+        let upload_progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let mut queued = offset;
         while offset < size {
             while queued < size && uploads.len() < window {
@@ -260,56 +276,118 @@ impl Engine {
                 let upload_offset = queued;
                 queued += want as u64;
                 let (buffer, hash) = chunks.recv().await.context("Source reader stopped")??;
-                let auth = Signed::for_peer(
-                    &self.signing,
-                    &peer.id,
-                    "chunk",
-                    json!({"id":id,"offset":upload_offset,"hash":hash}),
-                );
                 let engine = self.clone();
                 let client = client.clone();
-                let address = peer.address.clone();
+                let upload_peer = peer.clone();
                 let upload_id = id.clone();
+                let progress = upload_progress.clone();
                 let task = tokio::spawn(async move {
                     let upload_started = std::time::Instant::now();
                     let metrics_engine = engine.clone();
-                    let progress_engine = engine;
-                    let progress_id = upload_id.clone();
-                    let base = upload_offset;
-                    let body = futures_util::stream::unfold(
-                        (axum::body::Bytes::from(buffer), base),
-                        move |(mut remaining, position)| {
-                            let engine = progress_engine.clone();
-                            let id = progress_id.clone();
-                            async move {
-                                if remaining.is_empty() {
-                                    return None;
+                    let payload = axum::body::Bytes::from(buffer);
+                    let mut recovered = false;
+                    let mut result = Value::Null;
+                    for attempt in 0..3 {
+                        engine.check_cancel(&upload_id)?;
+                        let stream_progress = progress.clone();
+                        let progress_engine = engine.clone();
+                        let progress_id = upload_id.clone();
+                        let base = upload_offset;
+                        let body = futures_util::stream::unfold(
+                            (payload.clone(), base),
+                            move |(mut remaining, position)| {
+                                let engine = progress_engine.clone();
+                                let id = progress_id.clone();
+                                let counter = stream_progress.clone();
+                                async move {
+                                    if remaining.is_empty() {
+                                        return None;
+                                    }
+                                    let bytes = remaining.split_to(remaining.len().min(64 * 1024));
+                                    let next = position + bytes.len() as u64;
+                                    counter.fetch_add(
+                                        bytes.len() as u64,
+                                        std::sync::atomic::Ordering::Relaxed,
+                                    );
+                                    {
+                                        let mut progress = engine.progress.lock().unwrap();
+                                        let p = progress.entry(id).or_default();
+                                        *p = (*p).max(next);
+                                    }
+                                    Some((Ok::<_, std::io::Error>(bytes), (remaining, next)))
                                 }
-                                let bytes = remaining.split_to(remaining.len().min(64 * 1024));
-                                let next = position + bytes.len() as u64;
-                                {
-                                    let mut progress = engine.progress.lock().unwrap();
-                                    let p = progress.entry(id).or_default();
-                                    *p = (*p).max(next);
-                                }
-                                Some((Ok::<_, std::io::Error>(bytes), (remaining, next)))
-                            }
-                        },
-                    );
-                    let response = client
-                        .put(format!("{}/chunk/{}/{}", address, upload_id, upload_offset))
-                        .header("x-lyra-auth", security::encode(serde_json::to_vec(&auth)?))
-                        .header(reqwest::header::CONTENT_LENGTH, want)
-                        .body(reqwest::Body::wrap_stream(body))
-                        .send()
-                        .await?;
-                    let status = response.status();
-                    let result: Value = response.json().await?;
-                    if !status.is_success() {
-                        bail!(
-                            "{}",
-                            result["error"].as_str().unwrap_or("Receiver write failed")
+                            },
                         );
+                        let auth = Signed::for_peer(
+                            &engine.signing,
+                            &upload_peer.id,
+                            "chunk",
+                            json!({"id":upload_id,"offset":upload_offset,"hash":hash}),
+                        );
+                        let request = async {
+                            let response = client
+                                .put(format!(
+                                    "{}/chunk/{}/{}",
+                                    upload_peer.address, upload_id, upload_offset
+                                ))
+                                .timeout(std::time::Duration::from_secs(3600))
+                                .header("x-lyra-auth", security::encode(serde_json::to_vec(&auth)?))
+                                .header(reqwest::header::CONTENT_LENGTH, want)
+                                .body(reqwest::Body::wrap_stream(body))
+                                .send()
+                                .await?;
+                            let status = response.status();
+                            let value: Value = response.json().await?;
+                            if !status.is_success() {
+                                bail!(
+                                    "{}",
+                                    value["error"].as_str().unwrap_or("Receiver write failed")
+                                );
+                            }
+                            Ok::<_, anyhow::Error>(value)
+                        };
+                        match await_upload(
+                            request,
+                            progress.clone(),
+                            || engine.check_cancel(&upload_id),
+                            std::time::Duration::from_secs(30),
+                        )
+                        .await
+                        {
+                            Ok(value) => {
+                                result = value;
+                                break;
+                            }
+                            Err(error) => {
+                                if !transient(&error) || attempt == 2 {
+                                    return Err(error);
+                                }
+                                engine.record_metrics(&upload_id, &[("retries", 1.0)]);
+                                // An acknowledgement can be lost after the bytes were synced.
+                                if let Ok(status) = engine
+                                    .rpc(&upload_peer, "status", json!({"id":upload_id}))
+                                    .await
+                                {
+                                    if status["state"] == "cancelled" {
+                                        bail!("Transfer cancelled by the other device");
+                                    }
+                                    if status["offset"].as_u64().unwrap_or(0)
+                                        >= upload_offset + want as u64
+                                    {
+                                        result = json!({"offset":upload_offset+want as u64});
+                                        recovered = true;
+                                        break;
+                                    }
+                                }
+                                tokio::time::sleep(std::time::Duration::from_millis(
+                                    250 * (attempt + 1),
+                                ))
+                                .await;
+                            }
+                        }
+                    }
+                    if recovered {
+                        engine.record_metrics(&upload_id, &[("recoveredAcknowledgements", 1.0)]);
                     }
                     let checkpoint = result["offset"]
                         .as_u64()
@@ -400,6 +478,10 @@ impl Engine {
     pub async fn receive_offer(&self, peer: &str, v: Value) -> Result<Value> {
         let id = v["id"].as_str().context("Missing transfer ID")?.to_string();
         let part = self.partial(&id)?;
+        let kind = v["kind"].as_str().unwrap_or("file").to_string();
+        if !matches!(kind.as_str(), "file" | "text" | "media" | "folder" | "app") {
+            bail!("Unknown content type");
+        }
         let name = storage::safe_name(v["name"].as_str().context("Missing filename")?)?;
         let size = v["size"].as_u64().context("Missing file size")?;
         let hash = v["hash"].as_str().context("Missing digest")?.to_string();
@@ -407,7 +489,13 @@ impl Engine {
             bail!("Invalid digest");
         }
         if let Some(t) = self.journal.lock().unwrap().transfers.get(&id).cloned() {
-            if t.peer_id != peer || t.hash != hash || t.size != size || t.direction != "receive" {
+            if t.peer_id != peer
+                || t.hash != hash
+                || t.size != size
+                || t.kind != kind
+                || t.name != name
+                || t.direction != "receive"
+            {
                 bail!("Transfer identity mismatch");
             }
             let mut value = serde_json::to_value(t)?;
@@ -428,6 +516,7 @@ impl Engine {
                 bail!("Too many pending transfers");
             }
             Transfer {
+                kind,
                 id: id.clone(),
                 peer_id: peer.into(),
                 name: name.clone(),
@@ -477,7 +566,7 @@ impl Engine {
         }
         // The next authenticated body can arrive while the previous body is being
         // written. Commit only contiguous offsets and never acknowledge before sync.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let waiting_started = tokio::time::Instant::now();
         loop {
             let ready = {
                 let j = self.journal.lock().unwrap();
@@ -487,8 +576,18 @@ impl Engine {
             if ready {
                 break;
             }
-            if std::time::Instant::now() >= deadline {
-                bail!("Previous chunk did not commit");
+            let activity = self
+                .receive_activity
+                .lock()
+                .unwrap()
+                .get(id)
+                .copied()
+                .unwrap_or(waiting_started);
+            if activity.elapsed() >= std::time::Duration::from_secs(30) {
+                bail!("Waiting for the preceding chunk stalled");
+            }
+            if *self.shutdown.borrow() {
+                bail!("Background availability was stopped");
             }
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
@@ -514,6 +613,20 @@ impl Engine {
             || !matches!(t.state.as_str(), "accepted" | "receiving")
         {
             bail!("Transfer not accepted");
+        }
+        if offset < t.offset
+            && offset
+                .checked_add(bytes.len() as u64)
+                .is_some_and(|end| end <= t.offset)
+        {
+            let mut file = File::open(self.partial(id)?).await?;
+            file.seek(std::io::SeekFrom::Start(offset)).await?;
+            let mut saved = vec![0; bytes.len()];
+            file.read_exact(&mut saved).await?;
+            if digest(&saved) != digest(bytes) {
+                bail!("Retried chunk differs from committed data");
+            }
+            return Ok(json!({"offset":offset+bytes.len() as u64,"duplicate":true}));
         }
         if offset != t.offset
             || offset
@@ -737,5 +850,109 @@ mod source_tests {
         let (size, hash) = hash_reader(duplicate).unwrap();
         assert_eq!(size, 16);
         assert_eq!(hash, digest(b"descriptor grant"));
+    }
+}
+
+#[derive(Debug)]
+struct UploadStalled;
+impl std::fmt::Display for UploadStalled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "No upload progress for 30 seconds")
+    }
+}
+impl std::error::Error for UploadStalled {}
+fn transient(error: &anyhow::Error) -> bool {
+    error.is::<UploadStalled>()
+        || error
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(|e| e.is_timeout() || e.is_connect() || e.is_body() || e.is_request())
+}
+pub(crate) fn user_error(error: &anyhow::Error) -> String {
+    if transient(error) {
+        "Connection interrupted after automatic recovery attempts. Verified progress is saved; Resume will continue from there.".into()
+    } else {
+        format!("{error:#}")
+    }
+}
+async fn await_upload<T>(
+    request: impl std::future::Future<Output = Result<T>>,
+    progress: Arc<std::sync::atomic::AtomicU64>,
+    check: impl Fn() -> Result<()>,
+    idle: std::time::Duration,
+) -> Result<T> {
+    tokio::pin!(request);
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
+    let mut previous = progress.load(std::sync::atomic::Ordering::Relaxed);
+    let mut changed = tokio::time::Instant::now();
+    loop {
+        tokio::select! {
+            result = &mut request => return result,
+            _ = tick.tick() => {
+                check()?;
+                let current = progress.load(std::sync::atomic::Ordering::Relaxed);
+                if current != previous {
+                    previous = current;
+                    changed = tokio::time::Instant::now();
+                }
+                if changed.elapsed() >= idle {
+                    return Err(UploadStalled.into());
+                }
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod upload_timeout_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    #[tokio::test(start_paused = true)]
+    async fn progressing_upload_can_exceed_thirty_seconds() {
+        let progress = Arc::new(AtomicU64::new(0));
+        let updates = progress.clone();
+        let request = async move {
+            for _ in 0..5 {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                updates.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(())
+        };
+        await_upload(
+            request,
+            progress,
+            || Ok(()),
+            std::time::Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
+    }
+    #[tokio::test(start_paused = true)]
+    async fn idle_upload_times_out() {
+        let error = await_upload(
+            std::future::pending::<Result<()>>(),
+            Arc::new(AtomicU64::new(0)),
+            || Ok(()),
+            std::time::Duration::from_secs(30),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.is::<UploadStalled>());
+    }
+    #[tokio::test(start_paused = true)]
+    async fn stalled_request_remains_cancellable() {
+        let start = tokio::time::Instant::now();
+        let error = await_upload(
+            std::future::pending::<Result<()>>(),
+            Arc::new(AtomicU64::new(0)),
+            || {
+                if start.elapsed() >= std::time::Duration::from_secs(1) {
+                    bail!("Transfer cancelled");
+                }
+                Ok(())
+            },
+            std::time::Duration::from_secs(30),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Transfer cancelled");
     }
 }

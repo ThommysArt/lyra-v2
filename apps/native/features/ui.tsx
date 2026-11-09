@@ -94,6 +94,11 @@ export function Switch({
 		</Host>
 	);
 }
+export function TextEditor({value,onChangeText,readOnly=false}:{value:string;onChangeText:(text:string)=>void;readOnly?:boolean}) {
+ const state=useNativeState(value);
+ useEffect(()=>{state.value=value},[value,state]);
+ return <Host seedColor="#bdbdbd" style={{height:150,width:"100%"}}><ExpoInput value={state} onChangeText={onChangeText} multiline editable={!readOnly} accessibilityLabel={readOnly?"Received text":"Text to send"} placeholder="Write or paste text…" textStyle={{fontFamily:"DMSans_400Regular"}} style={{height:150,borderRadius:20,padding:14}} /></Host>;
+}
 export function PairingLinkInput({
 	value,
 	onChangeText,

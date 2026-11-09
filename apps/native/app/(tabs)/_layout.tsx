@@ -24,7 +24,7 @@ const items = [
 	},
 ];
 export default function Layout() {
-	const { fullscreen } = useLyra();
+	const { fullscreen, composerVisible } = useLyra();
 	const { colors } = useTheme();
 	const pathname = usePathname();
 	const compact = tabBarController.useCompact();
@@ -35,7 +35,7 @@ export default function Layout() {
 				<NativeTabs.Trigger name="transfers" />
 				<NativeTabs.Trigger name="settings" />
 			</NativeTabs>
-			{!fullscreen && (
+			{!fullscreen && !composerVisible && (
 				<NativeCompactTabBar
 					items={items}
 					compact={compact}

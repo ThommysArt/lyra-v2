@@ -35,7 +35,10 @@
     "release:set": "node scripts/release.mjs set",
     "release:prepare": "node scripts/release.mjs prepare",
     "release:collect": "node scripts/release.mjs collect",
-    "icons:generate": "node scripts/generate-brand.mjs"
+    "icons:generate": "node scripts/generate-brand.mjs",
+    "test:selection": "node --test apps/desktop/src/selection.test.cjs",
+    "test:selection-ui": "node scripts/selection-smoke.mjs",
+    "test:slow-transfer": "node scripts/slow-transfer-smoke.mjs"
   },
   "dependencies": {
     "zod": "catalog:"

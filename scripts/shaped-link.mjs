@@ -8,6 +8,7 @@ export async function shapedLink(
 ) {
 	const url = new URL(target);
 	const sockets = new Set();
+ const forwarded=[0,0];
 	const departure = [0, 0]; // One bandwidth budget per direction, shared by every TCP connection.
 	const server = net.createServer((client) => {
 		const upstream = net.connect(Number(url.port), url.hostname);
@@ -28,6 +29,7 @@ export async function shapedLink(
 				}
 				const item = queue.shift();
 				bytes -= item.data.length;
+    forwarded[direction]+=item.data.length;
 				if (!destination.write(item.data)) {
 					blocked = true;
 					destination.once("drain", () => {
@@ -71,6 +73,8 @@ export async function shapedLink(
 		server.listen(0, "127.0.0.1", resolve);
 	});
 	return {
+        get bytes(){return [...forwarded];},
+        disconnect: () => {for (const socket of sockets) socket.destroy();},
 		address: `https://127.0.0.1:${server.address().port}`,
 		close: async () => {
 			for (const socket of sockets) socket.destroy();

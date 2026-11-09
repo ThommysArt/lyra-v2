@@ -13,7 +13,9 @@ export interface Pairing {
 	approved: boolean;
 	code: string;
 }
+export type ContentKind = "file" | "media" | "text" | "folder" | "app";
 export interface Transfer {
+ kind?: ContentKind;
 	id: string;
 	peerId: string;
 	name: string;
@@ -48,7 +50,7 @@ export interface Snapshot {
 }
 export type Command = Record<string, unknown> & { action: string };
 export function bytes(value: number): string {
-	if (value < 1024) return `${value} B`;
+	if (value < 1024) return `${Math.round(value)} B`;
 	const units = ["KB", "MB", "GB", "TB"];
 	let n = value / 1024,
 		i = 0;
