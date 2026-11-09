@@ -1,0 +1,24 @@
+diff --git a/android/build.gradle b/android/build.gradle
+index 7214f9a513cf0ee5c502c8ae03f7598c0c45f540..bb822f225b3dba40231a979081d2ed0e604d9faa 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -16,5 +16,6 @@ android {
+ }
+ 
+ dependencies {
++  implementation "com.facebook.react:react-android"
+   implementation 'androidx.dynamicanimation:dynamicanimation:1.1.0'
+ }
+diff --git a/android/src/main/java/expo/modules/nativecompacttabs/ExpoNativeCompactTabsView.kt b/android/src/main/java/expo/modules/nativecompacttabs/ExpoNativeCompactTabsView.kt
+index 3b373349a86ada5b14dbf001d81c9043fa10c684..2772492aeeab2a3d9ffcb8a311748b7b8048e551 100644
+--- a/android/src/main/java/expo/modules/nativecompacttabs/ExpoNativeCompactTabsView.kt
++++ b/android/src/main/java/expo/modules/nativecompacttabs/ExpoNativeCompactTabsView.kt
+@@ -844,7 +844,7 @@ class ExpoNativeCompactTabsView(
+       labelView.includeFontPadding = false
+       labelView.gravity = android.view.Gravity.CENTER
+       labelView.textSize = 12f
+-      labelView.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
++      labelView.typeface = com.facebook.react.common.assets.ReactFontManager.getInstance().getTypeface("DMSans_500Medium", Typeface.NORMAL, context.assets)
+       labelView.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+       addView(
+         labelView,

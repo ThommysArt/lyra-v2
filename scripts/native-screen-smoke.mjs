@@ -1,0 +1,363 @@
+import { _electron as electron, expect } from "@playwright/test";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import https from "node:https";
+import tls from "node:tls";
+import { EngineProcess, until } from "./engine-process.mjs";
+const root = await mkdtemp(join(tmpdir(), "lyra-native-video-"));
+const env = {
+	...process.env,
+	LYRA_TEST_DATA_DIR: join(root, "desktop"),
+	LYRA_LISTEN_PORT: "0",
+};
+delete env.ELECTRON_RUN_AS_NODE;
+const phone = new EngineProcess({
+	root: join(root, "phone"),
+	downloads: join(root, "downloads"),
+	name: "Native phone",
+	platform: "android",
+});
+let app, request;
+const report = {
+	passed: false,
+	transport:
+		"MediaCodec-compatible Annex B H.264 over pinned TLS into Electron WebCodecs",
+	environment:
+		"Synthetic ffmpeg encoder; no Android MediaProjection, physical Wi-Fi, or hardware latency claim",
+	errors: [],
+};
+function packets(buffer, width, height, start = 0) {
+	const starts = [];
+	for (let i = 0; i + 4 < buffer.length; i++) {
+		if (buffer[i] === 0 && buffer[i + 1] === 0) {
+			const n =
+				buffer[i + 2] === 1
+					? 3
+					: buffer[i + 2] === 0 && buffer[i + 3] === 1
+						? 4
+						: 0;
+			if (n) {
+				starts.push([i, n]);
+				i += n - 1;
+			}
+		}
+	}
+	const nals = starts.map(([offset, n], i) => ({
+		type: buffer[offset + n] & 31,
+		data: buffer.subarray(offset, starts[i + 1]?.[0] ?? buffer.length),
+	}));
+	const result = [];
+	let frame = [],
+		config = [];
+	let count = start;
+	const packet = (data, flags) => {
+		const header = Buffer.alloc(24);
+		header.writeUInt32BE(data.length, 0);
+		header.writeBigUInt64BE(BigInt(count * 33333), 4);
+		header.writeUInt32BE(flags, 12);
+		header.writeUInt32BE(width, 16);
+		header.writeUInt32BE(height, 20);
+		return Buffer.concat([header, data]);
+	};
+	const flush = () => {
+		if (!frame.some((n) => n.type === 1 || n.type === 5)) {
+			frame = [];
+			return;
+		}
+		if (config.length) {
+			result.push(packet(Buffer.concat(config), 2));
+			config = [];
+		}
+		result.push(
+			packet(
+				Buffer.concat(frame.map((n) => n.data)),
+				frame.some((n) => n.type === 5) ? 1 : 0,
+			),
+		);
+		count++;
+		frame = [];
+	};
+	for (const nal of nals) {
+		if (nal.type === 9) {
+			flush();
+		} else if (nal.type === 7 || nal.type === 8) {
+			config.push(nal.data);
+		} else frame.push(nal);
+	}
+	flush();
+	return result;
+}
+try {
+	const clips = [];
+	for (const [width, height] of [
+		[640, 360],
+		[360, 640],
+	]) {
+		const path = join(root, `${width}.h264`);
+		execFileSync("ffmpeg", [
+			"-hide_banner",
+			"-loglevel",
+			"error",
+			"-f",
+			"lavfi",
+			"-i",
+			`testsrc2=size=${width}x${height}:rate=30`,
+			"-t",
+			"2",
+			"-c:v",
+			"libx264",
+			"-preset",
+			"ultrafast",
+			"-tune",
+			"zerolatency",
+			"-x264-params",
+			"aud=1:repeat-headers=1:keyint=30:scenecut=0",
+			"-pix_fmt",
+			"yuv420p",
+			"-f",
+			"h264",
+			path,
+		]);
+		clips.push(packets(await readFile(path), width, height, clips.length * 60));
+	}
+	app = await electron.launch({
+		executablePath: resolve("apps/desktop/node_modules/electron/dist/electron"),
+		args: ["--no-sandbox", "apps/desktop"],
+		env,
+		timeout: 60000,
+	});
+	const page = await app.firstWindow();
+	page.on("pageerror", (e) => report.errors.push(e.message));
+	await expect(
+		page.getByRole("heading", { name: "Devices", exact: true }),
+	).toBeVisible({ timeout: 30000 });
+	const desktop = await page.evaluate(() =>
+		window.lyra.command({ action: "snapshot" }),
+	);
+	const pairing = await phone.command({
+		action: "pair",
+		invite: desktop.invite,
+	});
+	await page.evaluate(
+		(id) => window.lyra.command({ action: "approvePair", id }),
+		pairing.id,
+	);
+	await until(
+		() => phone.command({ action: "snapshot" }),
+		(s) => s.peers.some((p) => p.confirmed),
+	);
+	const id = randomUUID();
+	await phone.command({
+		action: "signal",
+		peerId: desktop.device.id,
+		message: { type: "share-request", transport: "native-h264", sessionId: id },
+	});
+	await expect(
+		page.getByRole("button", { name: "Allow", exact: true }),
+	).toBeVisible();
+	await page.getByRole("button", { name: "Allow", exact: true }).click();
+	const accepted = await until(
+		() => phone.command({ action: "snapshot" }),
+		(s) =>
+			s.events.some(
+				(e) => e.kind === "signal" && e.data.message.type === "accept",
+			),
+	);
+	const target = accepted.events.find(
+		(e) => e.kind === "signal" && e.data.message.type === "accept",
+	).data.message.target;
+	if (target.viewUrl)
+		throw new Error("Viewer capability leaked into remote control plane");
+	const agent = new https.Agent();
+	agent.createConnection = (options, callback) => {
+		const socket = tls.connect({ ...options, rejectUnauthorized: false });
+		let called = false;
+		const finish = (error) => {
+			if (called) return;
+			called = true;
+			if (error) {
+				socket.destroy();
+				callback(error);
+			} else {
+				socket.setNoDelay(true);
+				callback(null, socket);
+			}
+		};
+		socket.once("secureConnect", () => {
+			const fingerprint = socket
+				.getPeerCertificate()
+				.fingerprint256?.replaceAll(":", "")
+				.toLowerCase();
+			finish(
+				fingerprint === target.fingerprint
+					? null
+					: new Error("TLS pin mismatch"),
+			);
+		});
+		socket.once("error", finish);
+	};
+	request = https.request(target.url, {
+		method: "POST",
+		agent,
+		headers: { "Content-Type": "application/octet-stream" },
+	});
+	request.on("error", (e) => {
+		if (!report.stopping) report.errors.push(e.message);
+	});
+	request.on("response", (res) => res.resume());
+	request.flushHeaders();
+	await expect
+		.poll(
+			() =>
+				page
+					.context()
+					.pages()
+					.filter((p) => p.url().includes("viewer=1")).length,
+		)
+		.toBe(1);
+	const viewer = page
+		.context()
+		.pages()
+		.find((p) => p.url().includes("viewer=1"));
+	await viewer.waitForSelector(".viewer-shell");
+	report.transparentViewer = await viewer.evaluate(() => ({
+		body: getComputedStyle(document.body).backgroundColor,
+		shell: getComputedStyle(document.querySelector(".viewer-shell"))
+			.backgroundColor,
+	}));
+	if (
+		Object.values(report.transparentViewer).some(
+			(value) => value !== "rgba(0, 0, 0, 0)",
+		)
+	)
+		throw new Error("Viewer background is not transparent");
+	viewer.on("pageerror", (e) => report.errors.push(e.message));
+	report.burstDecoding = [];
+	for (let c = 0; c < clips.length; c++) {
+		const before = await viewer.evaluate(() =>
+			Number(document.querySelector("canvas")?.dataset.decodedFrames || 0),
+		);
+		for (const packet of clips[c]) {
+			if (!request.write(packet))
+				await new Promise((r) => request.once("drain", r));
+			// Deliberately burst a full GOP. Packet coalescing must not freeze decoding.
+		}
+		const frameCount = clips[c].filter((p) => !(p.readUInt32BE(12) & 2)).length;
+		await expect
+			.poll(
+				() =>
+					viewer.evaluate(() =>
+						Number(
+							document.querySelector("canvas")?.dataset.decodedFrames || 0,
+						),
+					),
+				{ timeout: 15000 },
+			)
+			.toBeGreaterThanOrEqual(before + frameCount);
+		const latest = Math.max(
+			...clips[c]
+				.filter((p) => !(p.readUInt32BE(12) & 2))
+				.map((p) => Number(p.readBigUInt64BE(4))),
+		);
+		await expect
+			.poll(
+				() =>
+					viewer.evaluate(() =>
+						Number(
+							document.querySelector("canvas")?.dataset.presentedTimestamp || 0,
+						),
+					),
+				{ timeout: 15000 },
+			)
+			.toBe(latest);
+		report.burstDecoding.push({
+			frames: frameCount,
+			allDecoded: true,
+			latestPresented: true,
+		});
+		const expected =
+			c === 0 ? { width: 640, height: 360 } : { width: 360, height: 640 };
+		await expect
+			.poll(
+				() =>
+					viewer.evaluate(() => {
+						const canvas = document.querySelector("canvas");
+						return canvas
+							? { width: canvas.width, height: canvas.height }
+							: null;
+					}),
+				{ timeout: 15000 },
+			)
+			.toEqual(expected);
+		const radii = await viewer.evaluate(() => {
+			const outer = getComputedStyle(document.querySelector(".device-frame"));
+			const inner = getComputedStyle(document.querySelector("canvas"));
+			return {
+				outer: parseFloat(outer.borderTopLeftRadius),
+				border: parseFloat(outer.borderTopWidth),
+				inner: parseFloat(inner.borderTopLeftRadius),
+			};
+		});
+		if (
+			!Object.values(radii).every(Number.isFinite) ||
+			Math.abs(radii.outer - radii.border - radii.inner) > 0.1 ||
+			radii.outer < 48
+		)
+			throw new Error(
+				`Phone frame radii are not concentric: ${JSON.stringify(radii)}`,
+			);
+		const pixel = await viewer.evaluate(() =>
+			Array.from(
+				document
+					.querySelector("canvas")
+					.getContext("2d")
+					.getImageData(200, 200, 1, 1).data,
+			),
+		);
+		if (!pixel.slice(0, 3).some((v) => v > 10))
+			throw new Error("Canvas did not display decoded pixels");
+		report[c === 0 ? "landscape" : "portrait"] = {
+			...expected,
+			decodedPixel: pixel,
+			frameRadii: radii,
+		};
+		await mkdir("artifacts", { recursive: true });
+		await viewer.screenshot({ path: `artifacts/native-screen-${c}.png` });
+	}
+	await page.getByRole("button", { name: "Transfers", exact: true }).click();
+	await expect(
+		page.getByRole("button", { name: "Choose files", exact: true }),
+	).toBeVisible();
+	await page.emulateMedia({ colorScheme: "light" });
+	report.lightForeground = await page.evaluate(
+		() => getComputedStyle(document.documentElement).color,
+	);
+	if (report.lightForeground !== "rgb(18, 18, 18)")
+		throw new Error("Light theme did not follow system appearance");
+	await page.getByRole("combobox", { name: "Destination device" }).click();
+	await page.getByRole("option", { name: "Native phone", exact: true }).click();
+	report.shadcnDeviceSelector = true;
+	report.stopping = true;
+	await viewer.getByRole("button", { name: "Stop", exact: true }).click();
+	await expect.poll(() => viewer.isClosed()).toBe(true);
+	request.end();
+	report.passed = report.errors.length === 0;
+	if (!report.passed) throw new Error(report.errors.join("\n"));
+} catch (e) {
+	report.error = e.stack;
+	process.exitCode = 1;
+} finally {
+	report.stopping = true;
+	request?.destroy();
+	phone.stop();
+	if (app) await app.close();
+	await mkdir("artifacts", { recursive: true });
+	await writeFile(
+		"artifacts/native-screen-smoke.json",
+		JSON.stringify(report, null, 2),
+	);
+}
+console.log(report);

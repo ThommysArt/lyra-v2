@@ -1,97 +1,76 @@
-# lyra-v2
+# Lyra
 
-This project was created with [Better-T-Stack](https://github.com/AmanVarshney01/create-better-t-stack), a modern TypeScript stack that combines React, React Router, and more.
+File transfer and view-only screen sharing for paired Ubuntu, Windows, and Android devices on a local network. Expo renders the Android interface, Electron renders the desktop interface, and the same Rust engine handles pairing and file transfer on both.
 
-## Features
+The current release is `dev0.0.5`. See [current verification](docs/dev0.0.5-verification.md), [verification](docs/verification.md), and [redesign verification](docs/redesign-verification.md) for measured results and remaining acceptance. The user will perform Pixel 9 and Windows runtime acceptance.
 
-- **TypeScript** - For type safety and improved developer experience
-- **React Router** - Declarative routing for React
-- **React Native** - Build mobile apps using React
-- **Expo** - Tools for React Native development
-- **TailwindCSS** - Utility-first CSS for rapid UI development
-- **Shared UI package** - shadcn/ui primitives live in `packages/ui`
-- **Biome** - Linting and formatting
-- **Vite+** - Unified Vite toolchain, workspace task runner, linting, and formatting
+## Use the app
 
-## Getting Started
+1. Connect both devices to the same local network. Guest Wi-Fi isolation can block connections.
+2. Enable Lyra on Android and allow notifications and local network access. Keep the desktop app running in the tray. Closing the window keeps the service available.
+3. Open **Add device** on desktop and **Scan QR code** on your phone. Compare the verification code on both screens and approve on the receiving device. Manual links are under **Settings → Advanced pairing**.
+4. Choose a paired device and send files. Android provides a **Send with Lyra** share target and a Quick Settings tile. Desktop provides a login-startup switch; Windows adds an Explorer file action.
+5. Choose **Share screen** or **View screen**. The other device approves the request. The sender approves the operating system's capture prompt. Desktop receives in a separate window that follows screen orientation. Android has a video player with landscape fullscreen. Either side can stop.
 
-First, install the dependencies:
+Received files save in Downloads on desktop and Downloads/Lyra on Android. Interrupted outgoing transfers can resume from the receiver's durable checkpoint. A source that changed, disappeared, or lost its Android URI permission must be selected again.
 
-```bash
-pnpm install
+There is no account, public relay, remote control, audio sharing, or Apple protocol compatibility. v1 sends individual files and batches; folder trees are not implemented. Background availability follows Android's power and service rules. Force-stopping the app makes it unavailable until you start it again.
+
+## Build
+
+Install Node 24, pnpm 10.33.2, and stable Rust. Android also requires Java 17, SDK platform `android-37.2`, build tools `37.0.0`, and NDK `27.1.12297006`. The build includes arm64 and x86_64, with Android 10 as the minimum OS.
+
+```sh
+pnpm install --frozen-lockfile
+./scripts/build-desktop.sh
 ```
 
-Then, run the development server:
+Desktop builds are collected into `releases/<channel>/<version>/` with labeled filenames, checksums, and a manifest. Set the channel/version with `pnpm release:set dev 0.0.1`; see [release workflow](releases/README.md). `apps/desktop/release/` remains the packaging workspace. Build Windows on Windows using `cargo build --release` and `pnpm --filter desktop package --publish never`. The GitHub workflow defines Linux, Windows, and Android jobs; the workflow file alone is not evidence those jobs ran.
 
-```bash
-pnpm run dev
+On this Ubuntu workstation, `./scripts/build-desktop.sh` and `pnpm build:desktop` also update `~/AppImages/lyra.appimage`, the pinned launcher, and icons, verify the installed app using the existing profile, and restart it. Pairing data stays in `~/.config/Lyra`. Use `pnpm install:desktop` to apply an already-built release. `LYRA_SKIP_LOCAL_INSTALL=1 ./scripts/build-desktop.sh` builds packages without changing the local installation. CI skips local installation automatically.
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+cargo install cargo-ndk --locked
+export ANDROID_HOME="$HOME/Android/Sdk"
+./scripts/build-android.sh
 ```
 
-Open [http://localhost:5173](http://localhost:5173) in your browser to see the web application.
-From `apps/native`, run the `ios` script for iOS or the `android` script for Android to build and launch the app. See [Expo development builds](https://docs.expo.dev/develop/development-builds/introduction/) for device setup.
+APKs are collected into `releases/<channel>/<version>/`. Raw build outputs remain under `apps/native/android/app/build/outputs/apk/`. Local release APKs use Expo's development signing configuration for acceptance testing. Java/Kotlin shrinking is disabled in this preview so the release instrumentation runner can use shared Kotlin and AndroidX classes. Rust and Hermes still use release compilation. Distribution requires your own signing key. Native projects and engine libraries are generated and ignored. Expo Go cannot load the native engine or WebRTC module.
 
-## UI Customization
+For desktop development, run `pnpm dev:desktop`. If Ubuntu rejects the development Electron sandbox helper, `LYRA_DEV_NO_SANDBOX=1 pnpm dev:desktop` is available for local development. Packaged apps retain their normal sandbox configuration.
 
-React web apps in this stack share shadcn/ui primitives through `packages/ui`.
+For Android development, build once with `./scripts/build-android.sh --development`, install the development APK, then run `pnpm --filter native dev` for Metro and Fast Refresh. See [development workflow](docs/development.md). UI changes do not require another native build. Standalone release APKs contain their JavaScript bundle and run without Metro.
 
-- Change design tokens and global styles in `packages/ui/src/styles/globals.css`
-- Update shared primitives in `packages/ui/src/components/*`
-- Adjust shadcn aliases or style config in `packages/ui/components.json` and `apps/web/components.json`
+## Verify
 
-### Add more shared components
-
-Run this from the project root to add more primitives to the shared UI package:
-
-```bash
-npx shadcn@latest add accordion dialog popover sheet table -c packages/ui
+```sh
+cargo test -j 2
+cargo clippy --all-targets -- -D warnings
+pnpm --filter desktop check-types
+pnpm --filter native check-types
+pnpm test:screen
+pnpm test:transfers
+cargo build -j 2
+pnpm --filter desktop build
+pnpm test:interop
+pnpm test:desktop
+pnpm test:media
+pnpm test:native-video
 ```
 
-Import shared components like this:
+The Electron media test uses generated canvas capture with real WebRTC and native authenticated signaling in both directions. The native-video test requires ffmpeg and feeds real synthetic H.264 through the pinned TLS relay into Electron WebCodecs, checking pixels and orientation changes. Neither test verifies the desktop portal, Android MediaProjection, Pixel hardware encoding, or physical screen latency.
 
-```tsx
-import { Button } from "@lyra-v2/ui/components/button";
-```
+The Android instrumentation test uses the installed JNI engine, service, Keystore, and MediaStore Downloads. Build test APKs with `./scripts/build-android.sh --tests`. Install the release APK and release androidTest APK on the emulator opened in the Device panel, then run `ANDROID_SERIAL=emulator-5554 pnpm test:android`. Emulator NAT and adb forwarding do not measure physical Wi-Fi performance.
 
-### Add app-specific blocks
+For a release-engine benchmark, stop heavy builds, run `pnpm engine:build`, then `node scripts/benchmark.mjs`. Reports are in `artifacts/`. The default transfers a 128 MiB random corpus three times in each direction, verifies saved files, and samples native RSS on Linux. `LYRA_BENCH_MB` and `LYRA_BENCH_RUNS` change the workload. See [physical acceptance](docs/physical-acceptance.md) for Pixel, Windows, and comparative LocalSend measurements.
 
-If you want to add app-specific blocks instead of shared primitives, run the shadcn CLI from `apps/web`.
+## Implementation
 
-## Environment Configuration
+- `crates/lyra-core`: TLS 1.3, certificate pinning, signed requests, pairing journal, discovery, resumable raw-byte transfer, JNI, and desktop runner.
+- `apps/native/modules/lyra-engine`: service, Keystore, file descriptors, MediaStore, share target, and tile.
+- `apps/desktop`: Electron host, isolated preload, file selection, tray, startup, and capture.
+- `packages/protocol`: shared types and view-only screen-session controller.
+- `docs/device-sharing-research.md`: OSS source findings and earlier failure analysis.
 
-Each app owns its environment schema in `.env.schema`. Varlock generates `src/env.ts` during installation; run `pnpm run env:generate` after changing a schema. Commit schemas, and keep secrets in ignored env files or your deployment platform.
-
-Import the generated `ENV` accessor in application code. Shared database and auth packages receive configuration or initialized clients from the application. See [Varlock's monorepo guide](https://varlock.dev/guides/monorepos/).
-
-Bun's automatic env loading is disabled in `bunfig.toml`; the framework integration or server bootstrap loads Varlock. Node deployments must include Varlock and its dependencies alongside the app schema.
-
-Run standalone Node/Bun tools that use Varlock from the owning app directory so they load that app's schema and env files. `env:generate` only generates TypeScript files; it does not initialize environment values in a subsequent command.
-
-## Git Hooks and Formatting
-
-- Optional native Vite+ hooks: `pnpm run hooks:setup`
-- Docs: [Vite+ commit hooks](https://viteplus.dev/guide/commit-hooks)
-- Run checks: `pnpm run check`
-
-## Project Structure
-
-```
-lyra-v2/
-├── apps/
-│   ├── web/         # Frontend application (React + React Router)
-│   ├── native/      # Mobile application (React Native, Expo)
-├── packages/
-│   ├── ui/          # Shared shadcn/ui components and styles
-```
-
-## Available Scripts
-
-- `pnpm run dev`: Start all applications in development mode
-- `pnpm run build`: Build all applications
-- `pnpm run dev:web`: Start only the web application
-- `pnpm run check-types`: Check TypeScript types across all apps
-- `pnpm run dev:native`: Start the React Native/Expo development server
-- `pnpm run check`: Run Vite+ format/lint checks and workspace TypeScript checks
-- `pnpm run lint`: Run Vite+ lint checks
-- `pnpm run format`: Run Vite+ formatting
-- `pnpm run staged`: Run Vite+ checks against staged files
-- `pnpm run hooks:setup`: Install Vite+ native Git hooks with `vp config`
+The encrypted identity uses Android Keystore or Electron safeStorage protection. Desktop startup fails if no secure keyring is available. Pairing links contain public keys and addresses. Requests bind sender, recipient, action, payload, timestamp, and nonce. File bytes stay outside JavaScript. Android-to-desktop video uses native MediaProjection, hardware MediaCodec H.264, pinned TLS, and WebCodecs. Desktop-to-Android video uses WebRTC. Both use paired authenticated signaling.

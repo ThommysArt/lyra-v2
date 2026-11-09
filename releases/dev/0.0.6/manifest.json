@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "channel": "dev",
+  "version": "0.0.6",
+  "androidVersionCode": 7,
+  "label": "dev0.0.6",
+  "createdAt": "2026-11-09T21:54:53.537Z",
+  "artifacts": [
+    {
+      "name": "Lyra-dev0.0.6-android-universal-development.apk",
+      "platform": "android",
+      "architecture": "universal",
+      "bytes": 262065068,
+      "sha256": "5da86685bc9ed62bb7d117562c2eb72c70f3e253a78e0b15b67e9f5dbacd0c91",
+      "sourceRevision": "6f699a9888b07dee92a34deaa292d3dd8380e1ca",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-09T22:03:49.058Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.6-android-universal.apk",
+      "platform": "android",
+      "architecture": "universal",
+      "bytes": 163942709,
+      "sha256": "f3162f8b732addf92baa41df5530a4bd2f51753cdd2e197ff5fcc5c92e1bad50",
+      "sourceRevision": "6f699a9888b07dee92a34deaa292d3dd8380e1ca",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-09T22:03:47.843Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.6-linux-x64.AppImage",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 138123531,
+      "sha256": "bb3f4f4824aa5c1b8491ecbc087a07b8daf52e8a3b444f16aa9ede959e73909a",
+      "sourceRevision": "6f699a9888b07dee92a34deaa292d3dd8380e1ca",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-09T22:03:52.131Z",
+      "verification": {
+        "status": "passed",
+        "report": "desktop-packaged-smoke.json"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.6-linux-x64.deb",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 135650718,
+      "sha256": "0bc4ca835ca1c0780daaeab3a8c3deeda881f61865b3e4c55ef6b23a7eebe43f",
+      "sourceRevision": "6f699a9888b07dee92a34deaa292d3dd8380e1ca",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-09T22:03:50.981Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.6-linux-x64.tar.gz",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 139352144,
+      "sha256": "6bcaf5cd96ce692ac7173c03a662666c22086947c705d63627201fab0996fa33",
+      "sourceRevision": "6f699a9888b07dee92a34deaa292d3dd8380e1ca",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-09T22:03:51.545Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    }
+  ]
+}

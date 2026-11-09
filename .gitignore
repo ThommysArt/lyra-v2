@@ -56,3 +56,23 @@ coverage
 .cache
 tmp
 temp
+
+# Native engine and app packaging
+/target/
+apps/desktop/engine/
+apps/desktop/release/
+apps/native/android/
+apps/native/ios/
+apps/native/modules/lyra-engine/android/src/main/jniLibs/
+artifacts/
+
+__pycache__/
+
+# Staged release binaries; manifests remain reviewable
+/releases/**/*.apk
+/releases/**/*.AppImage
+/releases/**/*.deb
+/releases/**/*.exe
+/releases/**/*.tar.gz
+/releases/**/*.zip
+/releases/**/*.blockmap
