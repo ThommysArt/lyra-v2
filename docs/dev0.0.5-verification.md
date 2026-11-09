@@ -28,4 +28,17 @@ The device radius follows the shorter frame dimension, bounded between 48 and 80
 
 The repository's original baseline is published as main. The application commits and this revision are submitted together in a PR against main. Desktop builds update and verify the installed AppImage with its existing profile. Android upgrade APKs are staged under releases/dev/0.0.5. Physical Pixel and Windows acceptance remain separate from local automated checks.
 
-Final package, checksum and benchmark results are recorded after the builds finish.
+Final local validation passes: five Rust unit tests, eleven integration tests including a three-chunk real TLS transfer, Clippy with warnings denied, both TypeScript checks, seven screen-session tests, three transfer/diagnostic privacy tests, and the native-text guard.
+
+Both Android APK variants build with versionCode 6 and dev0.0.5. Signing matches dev0.0.4. All 64 native libraries in each APK pass 16 KB ELF/ZIP checks. All five staged package checksums pass. The installed desktop release is dev0.0.5, with identity and one pairing preserved, and packaged folder-picker/font checks pass. Native H.264 tests decode all 120 burst frames, present the latest timestamp, and verify concentric frame geometry in both orientations. Reverse WebRTC synthetic tests pass.
+
+Quiet sequential host measurements used the same bounded relay with 20 ms nominal RTT and a shared 25 MiB/s per-direction budget. OS/Node scheduling overhead means the setting is not a certification of link capacity.
+
+| Native engine | Shaped median, MiB/s | Peak native RSS, MiB |
+| --- | ---: | ---: |
+| dev0.0.4 baseline | 14.38 | 42.8 |
+| dev0.0.5 revised | 18.27 | 191.5 |
+
+The revised loopback median is 87.20 MiB/s. Each configuration transfers six 128 MiB incompressible files with saved-file SHA-256 verification. The larger request buffers increase memory use substantially. The raw results, including per-chunk aggregate timing evidence, are committed in [benchmarks/dev0.0.5.json](benchmarks/dev0.0.5.json). These tests do not reproduce or establish a fix for the Pixel's reported 3 MB/s speed. Retest a completed file on the Pixel and copy its diagnostics if it remains slow.
+
+Hardware screen latency, Android codec/radio behavior, native gesture acceptance and Windows runtime acceptance remain unverified locally.

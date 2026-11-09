@@ -2,7 +2,7 @@
 
 File transfer and view-only screen sharing for paired Ubuntu, Windows, and Android devices on a local network. Expo renders the Android interface, Electron renders the desktop interface, and the same Rust engine handles pairing and file transfer on both.
 
-The current release is `dev0.0.4`. See [current verification](docs/dev0.0.4-verification.md), [verification](docs/verification.md), and [redesign verification](docs/redesign-verification.md) for measured results and remaining acceptance. The user will perform Pixel 9 and Windows runtime acceptance.
+The current release is `dev0.0.5`. See [current verification](docs/dev0.0.5-verification.md), [verification](docs/verification.md), and [redesign verification](docs/redesign-verification.md) for measured results and remaining acceptance. The user will perform Pixel 9 and Windows runtime acceptance.
 
 ## Use the app
 

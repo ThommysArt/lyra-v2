@@ -8,14 +8,14 @@ export async function shapedLink(
 ) {
 	const url = new URL(target);
 	const sockets = new Set();
+	const departure = [0, 0]; // One bandwidth budget per direction, shared by every TCP connection.
 	const server = net.createServer((client) => {
 		const upstream = net.connect(Number(url.port), url.hostname);
 		sockets.add(client);
 		sockets.add(upstream);
-		function relay(source, destination) {
+		function relay(source, destination, direction) {
 			let queue = [],
 				bytes = 0,
-				next = 0,
 				timer,
 				blocked = false;
 			const pump = () => {
@@ -39,10 +39,10 @@ export async function shapedLink(
 				if (!blocked) pump();
 			};
 			source.on("data", (data) => {
-				next =
-					Math.max(performance.now() + rttMs / 2, next) +
+				departure[direction] =
+					Math.max(performance.now() + rttMs / 2, departure[direction]) +
 					(data.length / (mibPerSecond * 1048576)) * 1000;
-				queue.push({ data, at: next });
+				queue.push({ data, at: departure[direction] });
 				bytes += data.length;
 				if (bytes >= 256 * 1024) source.pause();
 				pump();
@@ -63,8 +63,8 @@ export async function shapedLink(
 		}
 		client.on("error", () => upstream.destroy());
 		upstream.on("error", () => client.destroy());
-		relay(client, upstream);
-		relay(upstream, client);
+		relay(client, upstream, 0);
+		relay(upstream, client, 1);
 	});
 	await new Promise((resolve, reject) => {
 		server.once("error", reject);

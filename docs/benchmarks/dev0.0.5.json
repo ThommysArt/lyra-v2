@@ -1,0 +1,369 @@
+{
+  "scenario": "Synthetic bounded TCP relay with shared per-direction rate budget; not Pixel/Wi-Fi",
+  "baseline": {
+    "binarySha256": "88056b10075de57c84e77e0bfbe122790dcc04a1e7adce4ee0f2ec3c8de1eb1b",
+    "environment": "Two native processes behind bounded TLS-transparent link shapers. Synthetic latency/rate, not physical Wi-Fi or Android.",
+    "link": {
+      "rttMs": 20,
+      "mibPerSecond": 25
+    },
+    "sizeBytes": 134217728,
+    "medianMebibytesPerSecond": 14.38275966524565,
+    "peakRssBytes": {
+      "A": 44920832,
+      "B": 43978752
+    },
+    "passed": true,
+    "cases": [
+      {
+        "run": 0,
+        "direction": "A to B",
+        "transferMs": 8872.657853,
+        "verificationMs": 351.6168429999998,
+        "metrics": {},
+        "mebibytesPerSecond": 14.426342379101317,
+        "sha256": "f7957dfc269ecd835396c5d5652ede7b8304867c196d84344b7a5dac226f2ee3"
+      },
+      {
+        "run": 0,
+        "direction": "B to A",
+        "transferMs": 8990.756459999999,
+        "verificationMs": 367.45035199999984,
+        "metrics": {},
+        "mebibytesPerSecond": 14.236844315544948,
+        "sha256": "f7957dfc269ecd835396c5d5652ede7b8304867c196d84344b7a5dac226f2ee3"
+      },
+      {
+        "run": 1,
+        "direction": "A to B",
+        "transferMs": 8902.834142,
+        "verificationMs": 339.5009930000015,
+        "metrics": {},
+        "mebibytesPerSecond": 14.377444076616833,
+        "sha256": "f7957dfc269ecd835396c5d5652ede7b8304867c196d84344b7a5dac226f2ee3"
+      },
+      {
+        "run": 1,
+        "direction": "B to A",
+        "transferMs": 8938.903987999998,
+        "verificationMs": 342.84168900000077,
+        "metrics": {},
+        "mebibytesPerSecond": 14.319428888802607,
+        "sha256": "f7957dfc269ecd835396c5d5652ede7b8304867c196d84344b7a5dac226f2ee3"
+      },
+      {
+        "run": 2,
+        "direction": "A to B",
+        "transferMs": 8896.255943999997,
+        "verificationMs": 341.23333499999717,
+        "metrics": {},
+        "mebibytesPerSecond": 14.388075253874469,
+        "sha256": "f7957dfc269ecd835396c5d5652ede7b8304867c196d84344b7a5dac226f2ee3"
+      },
+      {
+        "run": 2,
+        "direction": "B to A",
+        "transferMs": 8800.816014999997,
+        "verificationMs": 356.44291599999997,
+        "metrics": {},
+        "mebibytesPerSecond": 14.544105885390453,
+        "sha256": "f7957dfc269ecd835396c5d5652ede7b8304867c196d84344b7a5dac226f2ee3"
+      }
+    ]
+  },
+  "revised": {
+    "binarySha256": "2b802d2ce1cbc6e340db726b8cd0c74853f0524f3cda9921c754eee5739927f2",
+    "environment": "Two native processes behind bounded TLS-transparent link shapers. Synthetic latency/rate, not physical Wi-Fi or Android.",
+    "link": {
+      "rttMs": 20,
+      "mibPerSecond": 25
+    },
+    "sizeBytes": 134217728,
+    "medianMebibytesPerSecond": 18.272615692404592,
+    "peakRssBytes": {
+      "A": 166805504,
+      "B": 200761344
+    },
+    "passed": true,
+    "cases": [
+      {
+        "run": 0,
+        "direction": "A to B",
+        "transferMs": 6934.499559000001,
+        "verificationMs": 378.9525709999998,
+        "metrics": {
+          "chunks": 8,
+          "dataWallMs": 6470.586742,
+          "initialHashMs": 367.364931,
+          "maxUploadMs": 1506.634778,
+          "receiverHashMs": 506.552788,
+          "receiverJournalMs": 0.699416,
+          "receiverReadMs": 10959.520631,
+          "receiverSyncMs": 6.7291620000000005,
+          "receiverWriteMs": 65.234363,
+          "sourceHashMs": 370.981782,
+          "sourceReadMs": 128.153377,
+          "uploadMs": 11796.787239000001
+        },
+        "mebibytesPerSecond": 18.45843364916998,
+        "sha256": "2ccf2507f5f3fe39e051105215ca586f157bbf07cf1157406678715cb713fcc6"
+      },
+      {
+        "run": 0,
+        "direction": "B to A",
+        "transferMs": 7001.886810999999,
+        "verificationMs": 553.0303359999998,
+        "metrics": {
+          "chunks": 8,
+          "dataWallMs": 6572.056139,
+          "initialHashMs": 403.513952,
+          "maxUploadMs": 1528.5082590000002,
+          "receiverHashMs": 595.7752999999999,
+          "receiverJournalMs": 0.7515529999999999,
+          "receiverReadMs": 10886.961937,
+          "receiverSyncMs": 6.8882780000000015,
+          "receiverWriteMs": 96.17835999999998,
+          "sourceHashMs": 411.323313,
+          "sourceReadMs": 88.106194,
+          "uploadMs": 11879.399433
+        },
+        "mebibytesPerSecond": 18.280786801482044,
+        "sha256": "2ccf2507f5f3fe39e051105215ca586f157bbf07cf1157406678715cb713fcc6"
+      },
+      {
+        "run": 1,
+        "direction": "A to B",
+        "transferMs": 7226.078683000002,
+        "verificationMs": 884.9578230000006,
+        "metrics": {
+          "chunks": 8,
+          "dataWallMs": 6702.652647,
+          "initialHashMs": 493.300029,
+          "maxUploadMs": 1489.682775,
+          "receiverHashMs": 525.82243,
+          "receiverJournalMs": 0.727896,
+          "receiverReadMs": 10951.165337,
+          "receiverSyncMs": 9.233285,
+          "receiverWriteMs": 79.42320699999999,
+          "sourceHashMs": 461.196405,
+          "sourceReadMs": 69.075835,
+          "uploadMs": 11768.910802999999
+        },
+        "mebibytesPerSecond": 17.713618355849277,
+        "sha256": "2ccf2507f5f3fe39e051105215ca586f157bbf07cf1157406678715cb713fcc6"
+      },
+      {
+        "run": 1,
+        "direction": "B to A",
+        "transferMs": 7276.242378999999,
+        "verificationMs": 462.2768980000001,
+        "metrics": {
+          "chunks": 8,
+          "dataWallMs": 6564.26737,
+          "initialHashMs": 677.609276,
+          "maxUploadMs": 1510.202774,
+          "receiverHashMs": 525.7053980000001,
+          "receiverJournalMs": 0.789681,
+          "receiverReadMs": 10947.76283,
+          "receiverSyncMs": 8.780346,
+          "receiverWriteMs": 83.122368,
+          "sourceHashMs": 527.548428,
+          "sourceReadMs": 67.5424,
+          "uploadMs": 11767.729119000001
+        },
+        "mebibytesPerSecond": 17.591497552283506,
+        "sha256": "2ccf2507f5f3fe39e051105215ca586f157bbf07cf1157406678715cb713fcc6"
+      },
+      {
+        "run": 2,
+        "direction": "A to B",
+        "transferMs": 6863.690280999999,
+        "verificationMs": 369.5098599999983,
+        "metrics": {
+          "chunks": 8,
+          "dataWallMs": 6419.905677,
+          "initialHashMs": 419.525196,
+          "maxUploadMs": 1533.99706,
+          "receiverHashMs": 538.139148,
+          "receiverJournalMs": 0.9139840000000001,
+          "receiverReadMs": 10818.212717999999,
+          "receiverSyncMs": 5.649782,
+          "receiverWriteMs": 81.618652,
+          "sourceHashMs": 493.78428699999995,
+          "sourceReadMs": 52.613752,
+          "uploadMs": 11730.797561
+        },
+        "mebibytesPerSecond": 18.648860126210582,
+        "sha256": "2ccf2507f5f3fe39e051105215ca586f157bbf07cf1157406678715cb713fcc6"
+      },
+      {
+        "run": 2,
+        "direction": "B to A",
+        "transferMs": 7008.1517900000035,
+        "verificationMs": 378.25237699999707,
+        "metrics": {
+          "chunks": 8,
+          "dataWallMs": 6490.769546,
+          "initialHashMs": 477.536538,
+          "maxUploadMs": 1527.7100429999998,
+          "receiverHashMs": 522.9445289999999,
+          "receiverJournalMs": 0.872492,
+          "receiverReadMs": 10797.436941,
+          "receiverSyncMs": 14.655860999999998,
+          "receiverWriteMs": 94.070135,
+          "sourceHashMs": 593.9834159999999,
+          "sourceReadMs": 85.933877,
+          "uploadMs": 11729.046605
+        },
+        "mebibytesPerSecond": 18.264444583327144,
+        "sha256": "2ccf2507f5f3fe39e051105215ca586f157bbf07cf1157406678715cb713fcc6"
+      }
+    ]
+  },
+  "loopback": {
+    "binarySha256": "2b802d2ce1cbc6e340db726b8cd0c74853f0524f3cda9921c754eee5739927f2",
+    "environment": "Two native release processes on one Ubuntu host over loopback. No Wi-Fi, Android, or physical screen latency is measured.",
+    "link": null,
+    "sizeBytes": 134217728,
+    "medianMebibytesPerSecond": 87.19870967361265,
+    "peakRssBytes": {
+      "A": 170057728,
+      "B": 173719552
+    },
+    "passed": true,
+    "cases": [
+      {
+        "run": 0,
+        "direction": "A to B",
+        "transferMs": 1574.4726819999998,
+        "verificationMs": 398.9766529999997,
+        "metrics": {
+          "chunks": 8,
+          "dataWallMs": 1096.213504,
+          "initialHashMs": 461.290353,
+          "maxUploadMs": 118.804243,
+          "receiverHashMs": 460.025758,
+          "receiverJournalMs": 0.755177,
+          "receiverReadMs": 234.16563,
+          "receiverSyncMs": 9.931307999999998,
+          "receiverWriteMs": 90.22754099999999,
+          "sourceHashMs": 431.697053,
+          "sourceReadMs": 115.087592,
+          "uploadMs": 810.585821
+        },
+        "mebibytesPerSecond": 81.29705993844611,
+        "sha256": "7fe291c9bd439fb93c368e95388c1bf37b8892a6beeac445ecf176908ac5b23a"
+      },
+      {
+        "run": 0,
+        "direction": "B to A",
+        "transferMs": 1470.245394,
+        "verificationMs": 386.03926799999954,
+        "metrics": {
+          "chunks": 8,
+          "dataWallMs": 1081.787493,
+          "initialHashMs": 384.963577,
+          "maxUploadMs": 125.66829500000001,
+          "receiverHashMs": 459.154684,
+          "receiverJournalMs": 0.791835,
+          "receiverReadMs": 222.30829199999997,
+          "receiverSyncMs": 11.255988,
+          "receiverWriteMs": 118.761539,
+          "sourceHashMs": 474.017618,
+          "sourceReadMs": 121.24281,
+          "uploadMs": 829.5724710000001
+        },
+        "mebibytesPerSecond": 87.06029654801966,
+        "sha256": "7fe291c9bd439fb93c368e95388c1bf37b8892a6beeac445ecf176908ac5b23a"
+      },
+      {
+        "run": 1,
+        "direction": "A to B",
+        "transferMs": 1367.3042400000004,
+        "verificationMs": 366.4341080000004,
+        "metrics": {
+          "chunks": 8,
+          "dataWallMs": 976.846069,
+          "initialHashMs": 383.880328,
+          "maxUploadMs": 106.181912,
+          "receiverHashMs": 464.397113,
+          "receiverJournalMs": 1.002542,
+          "receiverReadMs": 180.85861400000002,
+          "receiverSyncMs": 7.38545,
+          "receiverWriteMs": 85.710293,
+          "sourceHashMs": 444.698994,
+          "sourceReadMs": 57.753249999999994,
+          "uploadMs": 749.019177
+        },
+        "mebibytesPerSecond": 93.61486365316907,
+        "sha256": "7fe291c9bd439fb93c368e95388c1bf37b8892a6beeac445ecf176908ac5b23a"
+      },
+      {
+        "run": 1,
+        "direction": "B to A",
+        "transferMs": 1435.4783000000007,
+        "verificationMs": 367.27167499999996,
+        "metrics": {
+          "chunks": 8,
+          "dataWallMs": 1030.991693,
+          "initialHashMs": 386.024607,
+          "maxUploadMs": 121.016417,
+          "receiverHashMs": 462.341297,
+          "receiverJournalMs": 0.799428,
+          "receiverReadMs": 196.29003500000002,
+          "receiverSyncMs": 13.032219999999999,
+          "receiverWriteMs": 106.850251,
+          "sourceHashMs": 467.379201,
+          "sourceReadMs": 68.732412,
+          "uploadMs": 787.5325140000001
+        },
+        "mebibytesPerSecond": 89.16888538126975,
+        "sha256": "7fe291c9bd439fb93c368e95388c1bf37b8892a6beeac445ecf176908ac5b23a"
+      },
+      {
+        "run": 2,
+        "direction": "A to B",
+        "transferMs": 1465.5852620000005,
+        "verificationMs": 432.9892869999985,
+        "metrics": {
+          "chunks": 8,
+          "dataWallMs": 1039.067034,
+          "initialHashMs": 405.453615,
+          "maxUploadMs": 112.814625,
+          "receiverHashMs": 450.59562500000004,
+          "receiverJournalMs": 0.8937259999999999,
+          "receiverReadMs": 198.472291,
+          "receiverSyncMs": 8.703854,
+          "receiverWriteMs": 99.27356800000003,
+          "sourceHashMs": 451.877994,
+          "sourceReadMs": 75.83106500000001,
+          "uploadMs": 773.565325
+        },
+        "mebibytesPerSecond": 87.33712279920563,
+        "sha256": "7fe291c9bd439fb93c368e95388c1bf37b8892a6beeac445ecf176908ac5b23a"
+      },
+      {
+        "run": 2,
+        "direction": "B to A",
+        "transferMs": 1502.1163939999988,
+        "verificationMs": 501.46006000000125,
+        "metrics": {
+          "chunks": 8,
+          "dataWallMs": 1053.4586219999999,
+          "initialHashMs": 429.047306,
+          "maxUploadMs": 129.05256300000002,
+          "receiverHashMs": 455.750889,
+          "receiverJournalMs": 0.9244119999999999,
+          "receiverReadMs": 209.736391,
+          "receiverSyncMs": 12.680835,
+          "receiverWriteMs": 124.06504799999999,
+          "sourceHashMs": 468.57274,
+          "sourceReadMs": 81.12065299999999,
+          "uploadMs": 815.9709130000001
+        },
+        "mebibytesPerSecond": 85.21310366578696,
+        "sha256": "7fe291c9bd439fb93c368e95388c1bf37b8892a6beeac445ecf176908ac5b23a"
+      }
+    ]
+  }
+}
