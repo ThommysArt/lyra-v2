@@ -85,7 +85,8 @@ jobs:
         working-directory: apps/native/android
         env:
           LYRA_ANDROID_SDK_TARGET: android-37.2
-      - run: pnpm release:collect android
+      # CI rebuilds an existing label in an isolated checkout; replace its staged manifest entry.
+      - run: pnpm release:collect android --replace
       - uses: actions/upload-artifact@v4
         with:
           name: Lyra-${{ steps.release.outputs.label }}-Android
