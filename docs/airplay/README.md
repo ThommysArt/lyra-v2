@@ -174,6 +174,29 @@ frames in a separate Electron viewer using an isolated QA profile. These tests
 use synthetic video; physical Pixel capture and TV firmware compatibility must
 be reported separately.
 
+### Local validation of dev0.0.8
+
+The final Linux viewer test received password-authenticated, encrypted AirPlay
+video through Doubletake and UxPlay and presented 1920×1080 frames. Its controls
+sit above the device frame. Stop shuts down reception. The AppImage was installed
+as the user's running dev0.0.8 release with the existing identity, profile and
+paired devices retained.
+
+The Windows x64 NSIS installer is staged alongside the Linux AppImage in
+`releases/dev/0.0.8`, with SHA-256 checksums. Its engine was cross-compiled from
+the current Rust source. Windows installation/runtime testing remains pending;
+AirPlay integration is currently supported on Linux and Android only.
+
+The desktop pairing smoke test uses two isolated Electron applications with real
+TLS engines on the same Linux host. It verifies mutual discovery, approval and
+rejection, manual invites, forged-token rejection, and persistence of each peer's
+screen-approval setting across a renderer reload. It does not establish network
+reachability between two physical desktops or across an enterprise access point.
+
+Physical Pixel capture, AirPlay-enabled VIDAA playback, and Tailscale media
+delivery remain separate hardware/network checks. No universal Android TV or
+VIDAA compatibility claim follows from the local protocol tests.
+
 ## Automatic approval for paired Lyra devices
 
 Desktop and Android Settings offer **Automatically approve screen sharing** for

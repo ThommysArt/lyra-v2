@@ -1012,3 +1012,6 @@ html[data-viewer="true"],html[data-viewer="true"] body{background:transparent!im
 .pair-device-dialog .settings-note { margin: 0; }
 .pair-device-dialog summary { cursor: pointer; font-size: 12px; }
 .pair-device-dialog .qr-art { max-width: 220px; margin: 12px auto; }
+
+.airplay-viewer .viewer-controls{position:static;transform:none;width:auto;max-width:none;opacity:1;border-radius:12px;padding:6px 10px;min-height:38px;background:var(--tone-111);border-color:var(--tone-303030);}
+.airplay-viewer .viewer-controls>span{display:block;}

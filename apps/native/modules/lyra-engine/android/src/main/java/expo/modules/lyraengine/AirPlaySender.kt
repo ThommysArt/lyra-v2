@@ -48,7 +48,7 @@ object AirPlaySender {
    override fun onServiceFound(info:NsdServiceInfo){manager.resolveService(info,object:NsdManager.ResolveListener {
     override fun onResolveFailed(service:NsdServiceInfo,code:Int){}
     override fun onServiceResolved(service:NsdServiceInfo){
-     val host=service.host?:return
+     val host=(if(android.os.Build.VERSION.SDK_INT>=34)service.hostAddresses.firstOrNull{it is java.net.Inet4Address}else service.host)?:return
      if(host !is java.net.Inet4Address)return
      val txt=service.attributes.mapValues{String(it.value,Charsets.UTF_8)}
      val receiver=AirPlayReceiver(service.serviceName,host,service.port,txt["deviceid"],txt["model"],txt["srcvers"],txt["pi"],txt["pk"],FeatureFlags.parse(txt["features"]),txtRecords=txt)
@@ -107,6 +107,7 @@ object AirPlaySender {
   receivers["$ip:$port"]?.let{return it}
   val host=InetAddress.getByName(ip)
   val client=RtspClient(host,port,"Lyra")
+  client.digestPasswordProvider={prompt("password_required")?:throw IllegalStateException("AirPlay authentication cancelled")}
   val info=try{client.connect();val reply=client.send(RtspRequest("GET","/info"));check(reply.isSuccess){"Receiver information unavailable (${reply.statusCode}). Use discovery to select this receiver."};BinaryPlistReader.read(reply.body).asDict() ?: throw IllegalStateException("Invalid receiver information")}finally{client.close()}
   val r=AirPlayReceiver((info["name"] as? PlistValue.Str)?.value?:ip,host,port,(info["deviceID"] as? PlistValue.Str)?.value,(info["model"] as? PlistValue.Str)?.value,null,null,null,FeatureFlags(info["features"]?.asLong()?:0L))
   check(r.supportsMirroring){"This receiver does not advertise screen mirroring"};return r

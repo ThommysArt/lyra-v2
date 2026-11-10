@@ -51,6 +51,24 @@ try {
 		},
 	);
 	const canvas = viewer.getByLabel("Phone screen");
+	const controls = viewer.locator(".viewer-controls");
+	await expect(controls).toBeVisible();
+	const controlBounds = await controls.boundingBox();
+	const frameBounds = await viewer.locator(".device-frame").boundingBox();
+	if (
+		!controlBounds ||
+		!frameBounds ||
+		controlBounds.y + controlBounds.height > frameBounds.y
+	)
+		throw new Error("AirPlay viewer controls must stay above the device frame");
+	const transparentOuterBackground = await viewer.evaluate(() =>
+		[document.documentElement, document.body].every(
+			(element) =>
+				getComputedStyle(element).backgroundColor === "rgba(0, 0, 0, 0)",
+		),
+	);
+	if (!transparentOuterBackground)
+		throw new Error("AirPlay viewer must have a transparent outer background");
 	try {
 		await expect
 			.poll(
@@ -74,7 +92,12 @@ try {
 		);
 	await mkdir("artifacts", { recursive: true });
 	await viewer.screenshot({ path: "artifacts/airplay-viewer.png" });
-	const result = { passed: true, ...dimensions, transparentWindow: true };
+	const result = {
+		passed: true,
+		...dimensions,
+		controlsAboveFrame: true,
+		transparentOuterBackground,
+	};
 	await writeFile(
 		"artifacts/airplay-viewer-smoke.json",
 		JSON.stringify(result, null, 2) + "\n",

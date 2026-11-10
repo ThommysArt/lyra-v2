@@ -107,6 +107,9 @@ try {
 	assert.equal(request.code, outbound.code);
 	assert.equal(request.approved, false);
 	await b.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(
+		b.getByRole("button", { name: "Codes match · Pair", exact: true }),
+	).toHaveCount(0);
 	await expect.poll(async () => (await snapshot(a)).pairings.length).toBe(0);
 	assert.equal((await snapshot(a)).peers.length, 0);
 	await command(a, { action: "pair", device: sb.device });
@@ -127,6 +130,21 @@ try {
 			)
 			.toBe(true);
 	report.nearbyApprovalAndRejection = true;
+	await a.getByRole("button", { name: "Settings", exact: true }).click();
+	const automatic = a.getByRole("switch", {
+		name: `Automatically approve screen sharing for ${sb.device.name}`,
+		exact: true,
+	});
+	await expect(automatic).not.toBeChecked();
+	await automatic.click();
+	await expect(automatic).toBeChecked();
+	await a.reload();
+	await a.getByRole("button", { name: "Settings", exact: true }).click();
+	await expect(automatic).toBeChecked();
+	await automatic.click();
+	await expect(automatic).not.toBeChecked();
+	await a.getByRole("button", { name: "Devices", exact: true }).click();
+	report.screenApprovalPersistence = true;
 	await command(a, { action: "unpair", peerId: sb.device.id });
 	await expect.poll(async () => (await snapshot(b)).peers.length).toBe(0);
 	// Manual invite pairing does not depend on discovery. Uses the QR token's existing consent semantics.

@@ -34,7 +34,7 @@ export function AirPlayViewer() {
 	}, []);
 	return (
 		<div
-			className={`viewer-shell phone-viewer ${landscape ? "landscape" : ""}`}
+			className={`viewer-shell airplay-viewer phone-viewer ${landscape ? "landscape" : ""}`}
 		>
 			<Chrome title="AirPlay screen" />
 			<div className="viewer-controls">
