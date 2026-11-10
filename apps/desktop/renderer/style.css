@@ -1001,3 +1001,14 @@ html[data-viewer="true"],html[data-viewer="true"] body{background:transparent!im
 .rotation-cover{border-radius:clamp(48px,16cqmin,80px);}
 
 .selection-composer{display:grid;gap:12px;flex:1;min-width:0}.selection-row{display:flex;gap:12px;align-items:center;justify-content:space-between}.selection-row span{overflow-wrap:anywhere}.selection-row small{color:var(--muted-foreground)}
+
+.pair-device-dialog {
+ max-height: 90vh;
+ overflow-y: auto;
+ gap: 16px;
+}
+.pair-device-dialog section { display: grid; gap: 8px; }
+.pair-device-dialog h3 { font-weight: 600; }
+.pair-device-dialog .settings-note { margin: 0; }
+.pair-device-dialog summary { cursor: pointer; font-size: 12px; }
+.pair-device-dialog .qr-art { max-width: 220px; margin: 12px auto; }

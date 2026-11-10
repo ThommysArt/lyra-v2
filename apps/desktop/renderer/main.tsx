@@ -25,7 +25,7 @@ import {
 	type Stream,
 } from "@lyra-v2/protocol/screen";
 import { Chrome } from "./components/Chrome";
-import { PairingQr } from "./components/PairingQr";
+import { PairDeviceDialog } from "./components/PairDeviceDialog";
 import { Viewer } from "./components/Viewer";
 import logo from "../../../assets/brand/lyra.svg";
 import "./style.css";
@@ -104,8 +104,6 @@ function App() {
 	const [screen, setScreen] = useState<ScreenState>({ status: "idle" });
 	const [tab, setTab] = useState("devices");
 	const [pairing, setPairing] = useState(false);
-	const [invite, setInvite] = useState("");
-	const [advanced, setAdvanced] = useState(false);
 	const [login, setLogin] = useState(false);
 	const [releaseLabel, setReleaseLabel] = useState("");
 	useEffect(() => {
@@ -394,9 +392,9 @@ function App() {
 							<div className="empty">
 								<Icon name="devices" />
 								<h2>Connect your first device</h2>
-								<p>Scan this computer’s code with Lyra on your phone.</p>
+								<p>Request access to a nearby computer or exchange pairing links.</p>
 								<UiButton variant="outline" onClick={() => setPairing(true)}>
-									Show pairing code <Icon name="arrow" />
+									Connect a device <Icon name="arrow" />
 								</UiButton>
 							</div>
 						) : (
@@ -458,7 +456,7 @@ function App() {
 									.map((d) => (
 										<div className="setting-row" key={d.id}>
 											<span>{d.name}</span>
-											<UiButton variant="outline" onClick={() => connect(d)}>Pair</UiButton>
+											<UiButton variant="outline" disabled={busy} onClick={() => connect(d)}>Request access</UiButton>
 										</div>
 									))}
 							</>
@@ -581,75 +579,11 @@ function App() {
 								</UiButton>
 							</div>
 						))}
-						<UiButton
-							className="disclosure"
-							onClick={() => setAdvanced(!advanced)}
-						>
-							Advanced pairing {advanced ? "−" : "+"}
-						</UiButton>
-						{advanced && (
-							<>
-								<div className="setting-row">
-									<span>Pairing link</span>
-									<UiButton
-										onClick={() =>
-											run(() =>
-												navigator.clipboard.writeText(snapshot?.invite || ""),
-											)
-										}
-									>
-										Copy link
-									</UiButton>
-								</div>
-								<div className="manual-pair">
-									<Input
-										aria-label="Pairing link"
-										placeholder="lyra://pair/…"
-										value={invite}
-										onChange={(e) => setInvite(e.target.value)}
-									/>
-									<UiButton
-										disabled={!invite}
-										onClick={() =>
-											run(async () => {
-												await command({ action: "pair", invite });
-												setInvite("");
-											})
-										}
-									>
-										Connect
-									</UiButton>
-								</div>
-							</>
-						)}
+						<UiButton onClick={() => setPairing(true)}>Add device</UiButton>
 					</div>
 				)}
 			</main>
-			{pairing && (
-				<div className="modal-backdrop" onClick={() => setPairing(false)}>
-					<section
-						className="pair-modal"
-						role="dialog"
-						aria-label="Pair a device"
-						onClick={(e) => e.stopPropagation()}
-					>
-						<UiButton
-							className="modal-close"
-							aria-label="Close pairing"
-							onClick={() => setPairing(false)}
-						>
-							×
-						</UiButton>
-						<h2>Scan to connect</h2>
-						<p>Open Lyra on your phone and tap Scan.</p>
-						{snapshot?.invite && <PairingQr value={snapshot.invite} />}
-						<span className="qr-caption">{snapshot?.device.name}</span>
-						<p className="fine">
-							Compare the code on both devices before approving.
-						</p>
-					</section>
-				</div>
-			)}
+            <PairDeviceDialog open={pairing} onOpenChange={setPairing} snapshot={snapshot} command={command} />
 		</div>
 	);
 }
