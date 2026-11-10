@@ -116,7 +116,16 @@ impl Engine {
         addresses.sort();
         addresses.dedup();
         addresses.truncate(32);
-        let client = crate::security::client(&device.fingerprint)?;
+        let client = {
+            let mut clients = self.clients.lock().unwrap();
+            if let Some(client) = clients.get(&device.fingerprint) {
+                client.clone()
+            } else {
+                let client = crate::security::client(&device.fingerprint)?;
+                clients.insert(device.fingerprint.clone(), client.clone());
+                client
+            }
+        };
         // Prefer an explicitly refreshed local endpoint before stale learned addresses.
         if validate_address(&device.address).is_ok() && !overlay(&device.address) {
             if client
