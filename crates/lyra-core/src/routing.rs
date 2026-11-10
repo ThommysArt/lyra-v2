@@ -127,16 +127,16 @@ impl Engine {
             }
         };
         // Prefer an explicitly refreshed local endpoint before stale learned addresses.
-        if validate_address(&device.address).is_ok() && !overlay(&device.address) {
-            if client
+        if validate_address(&device.address).is_ok()
+            && !overlay(&device.address)
+            && client
                 .get(format!("{}/", device.address))
                 .timeout(Duration::from_millis(300))
                 .send()
                 .await
                 .is_ok()
-            {
-                return Ok(device.address.clone());
-            }
+        {
+            return Ok(device.address.clone());
         }
         // Each tier has a fixed deadline, regardless of the number of stale interfaces.
         for is_overlay in [false, true] {
