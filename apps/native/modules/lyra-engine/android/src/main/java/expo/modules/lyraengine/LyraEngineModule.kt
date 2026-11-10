@@ -56,6 +56,7 @@ object OpenSources {
 class LyraEngineModule:Module(){
  override fun definition()=ModuleDefinition {
   Name("LyraEngine")
+  AsyncFunction("airplayAsync"){value:String,promise:Promise->AirPlaySender.command(appContext.reactContext!!,appContext.currentActivity,value,promise)}
   AsyncFunction("pickContentAsync"){kind:String,promise:Promise->Selection.pick(appContext.reactContext!!,appContext.currentActivity,kind,promise)}
   AsyncFunction("pasteContentAsync"){Selection.paste(appContext.reactContext!!)}
   AsyncFunction("stageTextAsync"){text:String->Selection.text(appContext.reactContext!!,text).toString()}

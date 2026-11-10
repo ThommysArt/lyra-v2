@@ -39,12 +39,15 @@ jobs:
         if: runner.os == 'Linux'
         env:
           LYRA_ENGINE_BINARY: target/release/lyra-engine
+      - name: AirPlay receiver build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake pkg-config libssl-dev libplist-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       - uses: actions/setup-go@v5
         if: runner.os == 'Linux'
         with:
           go-version: '1.25.x'
           cache: false
-      - run: node --test apps/desktop/src/airplay.test.cjs
+      - run: node --test apps/desktop/src/airplay.test.cjs apps/desktop/src/airplay-rtp.test.cjs
         if: runner.os == 'Linux'
       - run: pnpm --filter desktop package --publish never
         env:

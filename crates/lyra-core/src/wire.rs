@@ -193,6 +193,7 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
                 j.peers.insert(
                     id.clone(),
                     Peer {
+                        auto_approve_screen: false,
                         device: p.device.clone(),
                         confirmed: true,
                         paired_at: now(),

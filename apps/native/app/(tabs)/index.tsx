@@ -1,3 +1,4 @@
+import {AirPlay} from "../../features/airplay";
 import {Text} from "../../features/text";
 import { useState, useEffect } from "react";
 import { View,  Pressable } from "react-native";
@@ -45,6 +46,7 @@ export default function Devices() {
 		>
 			<PairApprovals />
 			<ScreenPlayer />
+            <AirPlay />
 			{!running && (
 				<View style={{ gap: 14, paddingBottom: 26 }}>
 					<Text style={s.body}>

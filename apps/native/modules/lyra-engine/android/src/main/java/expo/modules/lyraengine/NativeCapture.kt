@@ -139,6 +139,7 @@ class LyraCaptureService:Service(){
   if(!queue.offer(packet)){queue.clear();waitingKey=true;try{codec?.setParameters(Bundle().apply{putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0)})}catch(_:Exception){}}
  }
  private fun writeStream(){
+  if(receiver?.optBoolean("airplay")==true){try{AirPlaySender.transmit(this,receiver!!,{queue.poll(1,java.util.concurrent.TimeUnit.SECONDS)},{closing})}catch(e:Exception){if(!closing)NativeCapture.fail("AirPlay connection failed: ${e.message?:e.javaClass.simpleName}",ownSession)}finally{stopSelf()};return}
   try{
    val target=receiver!!;val expected=target.getString("fingerprint")
    val trust=object:X509TrustManager{override fun getAcceptedIssuers()=emptyArray<X509Certificate>();override fun checkClientTrusted(chain:Array<X509Certificate>,type:String){};override fun checkServerTrusted(chain:Array<X509Certificate>,type:String){val fingerprint=MessageDigest.getInstance("SHA-256").digest(chain[0].encoded).joinToString(""){"%02x".format(it)};if(fingerprint!=expected)throw java.security.cert.CertificateException("Receiver certificate changed")}}
@@ -155,5 +156,5 @@ class LyraCaptureService:Service(){
 
   }catch(e:Exception){if(!closing)NativeCapture.fail("Native screen connection failed: ${e.javaClass.simpleName}",ownSession);stopSelf()}finally{connection?.close();connection=null}
  }
- override fun onDestroy(){closing=true;try{wifiLock?.let{if(it.isHeld)it.release()}}catch(_:Exception){};wifiLock=null;NativeCapture.ended(ownSession);handler.post{display?.release();display=null;codec?.let{try{it.stop()}catch(_:Exception){};try{it.release()}catch(_:Exception){}};codec=null;surface?.release();try{projection?.stop()}catch(_:Exception){};projection=null;queue.clear();connection?.close();worker.quitSafely()};super.onDestroy()}
+ override fun onDestroy(){closing=true;if(receiver?.optBoolean("airplay")==true)AirPlaySender.stop();try{wifiLock?.let{if(it.isHeld)it.release()}}catch(_:Exception){};wifiLock=null;NativeCapture.ended(ownSession);handler.post{display?.release();display=null;codec?.let{try{it.stop()}catch(_:Exception){};try{it.release()}catch(_:Exception){}};codec=null;surface?.release();try{projection?.stop()}catch(_:Exception){};projection=null;queue.clear();connection?.close();worker.quitSafely()};super.onDestroy()}
 }

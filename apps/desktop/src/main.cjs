@@ -86,6 +86,19 @@ ipcMain.handle("lyra:airplay", async (event, value) => {
  checkSender(event);
  return airplay.command(value);
 });
+const airplayReceiver = require("./airplay-receiver.cjs").createReceiver({
+ executable: app.isPackaged?path.join(process.resourcesPath,"engine","uxplay"):path.resolve(__dirname,"../engine/uxplay"),
+ name:`Lyra ${os.hostname()}`,
+});
+ipcMain.handle("lyra:airplay-receiver",async(event,value)=>{
+ const main=event.sender===window?.webContents;
+ const viewer=[...viewerWindows].some(w=>w.webContents===event.sender&&new URL(w.webContents.getURL()).searchParams.has("airplay"));
+ if(!value||(!main&&!viewer))throw new Error("Invalid window");
+ if(value.cmd==="status")return airplayReceiver.status();
+ if(value.cmd==="stop"){airplayReceiver.stop();return airplayReceiver.status();}
+ if(value.cmd==="start"&&main)return airplayReceiver.start();
+ throw new Error("Invalid receiver command");
+});
 function protectKey() {
 	const dir = app.getPath("userData");
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -252,7 +265,7 @@ async function makeWindow() {
 		child.webContents.on("will-navigate", (event, url) => {
 			if (url !== details.url) event.preventDefault();
 		});
-		child.on("closed", () => viewerWindows.delete(child));
+		child.on("closed", () => {viewerWindows.delete(child);if(new URL(details.url).searchParams.has("airplay"))airplayReceiver.stop();});
 	});
 	window.webContents.on("will-navigate", (event, url) => {
 		if (
@@ -311,7 +324,7 @@ const allowed = new Set([
 	"approvePair",
 	"rejectPair",
 	"unpair",
-	"setAutoAccept", "setPeerNetwork", "checkPeerConnection", "resolveScreenTarget",
+	"setAutoAccept", "setPeerNetwork", "setScreenApproval", "checkPeerConnection", "resolveScreenTarget",
 	"send",
 	"resume",
 	"acceptTransfer",
@@ -567,7 +580,7 @@ app
 	});
 app.on("before-quit", () => {
 	quit = true;
- airplay.stop();
+ airplay.stop();airplayReceiver.stop();
 	engine?.stdin.end();
 });
 app.on("window-all-closed", () => {});

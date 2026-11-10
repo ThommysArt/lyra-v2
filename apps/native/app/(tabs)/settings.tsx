@@ -110,7 +110,7 @@ export default function Settings() {
 			<Text style={s.label}>PAIRED DEVICES</Text><Text selectable style={s.small}>Your endpoints: {[snapshot?.device.address, ...(snapshot?.device.endpoints ?? [])].filter((a, i, all) => a && all.indexOf(a) === i).join(", ")}</Text>
 			{snapshot?.peers.map((p) => (
 				<View style={s.row} key={p.device.id}>
-					<View style={{flex: 1, gap: 8}}><Text style={s.body}>{p.device.name}</Text><PeerNetworkSettings peer={p} save={value => run(async () => { await media.current?.peerRevoked(p.device.id); await command(value); })} /></View>
+					<View style={{flex: 1, gap: 8}}><Text style={s.body}>{p.device.name}</Text><View style={s.row}><Text style={[s.small,{flex:1}]}>Automatically approve screen sharing</Text><Switch label={`Automatically approve screen sharing for ${p.device.name}`} value={p.autoApproveScreen===true} onValueChange={enabled=>run(()=>command({action:"setScreenApproval",peerId:p.device.id,enabled}))}/></View><PeerNetworkSettings peer={p} save={value => run(async () => { await media.current?.peerRevoked(p.device.id); await command(value); })} /></View>
 					<Pressable
 						accessibilityRole="button"
 						accessibilityLabel={`Remove ${p.device.name}`}

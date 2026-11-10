@@ -359,3 +359,82 @@ test("stopping a native session during capture approval does not turn idle into 
 	await accepting;
 	assert.equal(state.status, "idle");
 });
+
+test("only an opted-in peer skips the incoming screen prompt", async () => {
+	const sent: Signal[] = [];
+	let state: ScreenState = { status: "idle" };
+	const controller = new ScreenController({
+		id: () => id,
+		makePeer: () => {
+			throw new Error("No peer before offer");
+		},
+		capture: async () => {
+			throw new Error("Receiving must not capture");
+		},
+		autoApprove: (peer) => peer === "approved",
+		send: async (_, message) => {
+			sent.push(message);
+		},
+		update: (value) => {
+			state = value;
+		},
+	});
+	await controller.receive("ordinary", {
+		sessionId: id,
+		type: "share-request",
+	});
+	assert.equal(state.status, "incoming");
+	assert.equal(sent.length, 0);
+	await controller.reject();
+	sent.length = 0;
+	await controller.receive("approved", {
+		sessionId: id,
+		type: "share-request",
+	});
+	assert.equal(state.status, "connecting");
+	assert.equal(sent[0]?.type, "accept");
+	await controller.stop();
+});
+
+test("automatic approval of a view request still uses the platform capture path", async () => {
+	let started = 0;
+	const sent: Signal[] = [];
+	const controller = new ScreenController({
+		id: () => id,
+		makePeer: () => {
+			throw new Error("Unexpected WebRTC");
+		},
+		capture: async () => {
+			throw new Error("Native capture only");
+		},
+		autoApprove: (peer) => peer === "approved",
+		nativeSender: {
+			start: async () => {
+				started++;
+			},
+			stop: async () => {},
+		},
+		send: async (_, message) => {
+			sent.push(message);
+		},
+		update: () => {},
+	});
+	await controller.receive("approved", {
+		sessionId: id,
+		type: "view-request",
+		transport: "native-h264",
+	});
+	assert.equal(sent.at(-1)?.type, "native-offer");
+	assert.equal(started, 0);
+	await controller.receive("approved", {
+		sessionId: id,
+		type: "accept",
+		target: {
+			url: "https://127.0.0.1:1/screen-upload/test",
+			fingerprint: "test",
+		},
+	});
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(started, 1);
+	await controller.stop();
+});

@@ -1,0 +1,5 @@
+Kite AirPlay protocol library
+Source: https://github.com/itsHenry35/Kite
+Revision: df4162ef47bf12b788c3a1cad692745eb9e0d9f6
+LGPL-3.0; original headers retained.
+ReceiverDiscovery and BleBeaconScanner omitted; Lyra uses Android NSD.

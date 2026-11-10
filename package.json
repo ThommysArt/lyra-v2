@@ -38,7 +38,8 @@
     "icons:generate": "node scripts/generate-brand.mjs",
     "test:selection": "node --test apps/desktop/src/selection.test.cjs",
     "test:selection-ui": "node scripts/selection-smoke.mjs",
-    "test:slow-transfer": "node scripts/slow-transfer-smoke.mjs"
+    "test:slow-transfer": "node scripts/slow-transfer-smoke.mjs",
+    "test:desktop-pairing": "node scripts/desktop-pairing-smoke.mjs"
   },
   "dependencies": {
     "zod": "catalog:"

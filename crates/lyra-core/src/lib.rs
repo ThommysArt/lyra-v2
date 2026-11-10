@@ -270,7 +270,7 @@ impl Engine {
                 v
             })
             .collect();
-        json!({"protocol":1,"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
+        json!({"protocol":1,"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"autoApproveScreen":p.auto_approve_screen,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
     }
     pub fn current_device(&self) -> Device {
         let mut d = self.device.clone();
@@ -478,6 +478,7 @@ impl Engine {
             j.peers.insert(
                 p.device.id.clone(),
                 Peer {
+                    auto_approve_screen: false,
                     device: p.device.clone(),
                     paired_at: now(),
                     confirmed: false,
@@ -518,6 +519,22 @@ impl Engine {
                 let device = self.peer(cmd["peerId"].as_str().context("Missing peer")?)?;
                 self.rpc(&device, "ping", json!({})).await?;
                 Ok(json!({"ok":true,"address":self.route(&device).await?}))
+            }
+            "setScreenApproval" => {
+                let id = cmd["peerId"].as_str().context("Missing peer")?;
+                let enabled = cmd["enabled"]
+                    .as_bool()
+                    .context("Missing approval setting")?;
+                {
+                    let mut j = self.journal.lock().unwrap();
+                    let peer = j.peers.get_mut(id).context("Unknown paired device")?;
+                    if !peer.confirmed {
+                        bail!("Confirm this device first");
+                    }
+                    peer.auto_approve_screen = enabled;
+                }
+                self.save()?;
+                Ok(json!({"ok":true}))
             }
             "setPeerNetwork" => {
                 let id = cmd["peerId"].as_str().context("Missing device")?;

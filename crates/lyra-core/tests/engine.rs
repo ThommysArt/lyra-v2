@@ -186,9 +186,21 @@ async fn android_completion_waits_for_platform_destination() {
     let tid = id.clone();
     let task =
         tokio::spawn(async move { sender.rpc(&remote, "complete", json!({"id":tid})).await });
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if b.journal.lock().unwrap().transfers[&id].state == "finalizing" {
+                break;
+            }
+            assert!(
+                !task.is_finished(),
+                "Completion returned before platform save"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Receiver did not reach platform save");
     assert!(!task.is_finished());
-    assert_eq!(b.journal.lock().unwrap().transfers[&id].state, "finalizing");
     let staging = b.journal.lock().unwrap().transfers[&id]
         .destination
         .clone()
@@ -527,6 +539,10 @@ async fn network_policy_persists_and_alternate_local_endpoint_reconnects() {
     assert!(a
         .check_source(&b.device.id, "100.83.145.32".parse().unwrap())
         .is_err());
+    assert!(!a.journal.lock().unwrap().peers[&b.device.id].auto_approve_screen);
+    a.command(json!({"action":"setScreenApproval","peerId":b.device.id,"enabled":true}))
+        .await
+        .unwrap();
     let original = a.device.id.clone();
     a.command(json!({"action":"setPeerNetwork","peerId":b.device.id,"allowTailscale":true,"endpoints":[b.device.address]})).await.unwrap();
     assert!(a
@@ -552,6 +568,7 @@ async fn network_policy_persists_and_alternate_local_endpoint_reconnects() {
     let a2 = engine(&da, "A", &ka).await;
     assert_eq!(a2.device.id, original);
     assert!(a2.allows_overlay(&b.device.id));
+    assert!(a2.journal.lock().unwrap().peers[&b.device.id].auto_approve_screen);
     assert_eq!(
         a2.journal.lock().unwrap().peer_networks[&b.device.id].endpoints,
         vec![b.device.address.clone()]
