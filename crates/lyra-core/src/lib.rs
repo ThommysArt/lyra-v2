@@ -1,6 +1,7 @@
 #[cfg(target_os = "android")]
 mod android;
 pub mod model;
+mod routing;
 mod screen;
 pub mod security;
 pub mod storage;
@@ -75,6 +76,7 @@ impl Engine {
             fingerprint: digest(security::decode(&secrets.certificate)?),
             address: format!("https://{host}:{port}"),
             platform: config.platform.clone(),
+            endpoints: vec![],
         };
         let journal_path = root.join("journal.json");
         // A durable replacement left by a crash wins over the old journal.
@@ -268,11 +270,12 @@ impl Engine {
                 v
             })
             .collect();
-        json!({"protocol":1,"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
+        json!({"protocol":1,"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
     }
     pub fn current_device(&self) -> Device {
         let mut d = self.device.clone();
         d.address = self.address.lock().unwrap().clone();
+        d.endpoints = self.local_endpoints();
         d
     }
     pub fn invite(&self) -> String {
@@ -295,6 +298,7 @@ impl Engine {
         let mut j = self.journal.lock().unwrap();
         let existed = j.peers.remove(id).is_some();
         j.peer_sessions.remove(id);
+
         j.pairings.retain(|_, p| p.device.id != id);
         for t in j
             .transfers
@@ -321,6 +325,19 @@ impl Engine {
             .unwrap()
             .notices
             .retain(|n| n.id != notice.id);
+        if !self
+            .journal
+            .lock()
+            .unwrap()
+            .peers
+            .contains_key(&notice.device.id)
+        {
+            self.journal
+                .lock()
+                .unwrap()
+                .peer_networks
+                .remove(&notice.device.id);
+        }
         self.save()?;
         Ok(())
     }
@@ -393,9 +410,15 @@ impl Engine {
                 client
             }
         };
+        let address = self.route(d).await?;
+        let body = if action == "ping" {
+            json!({"device":self.current_device()})
+        } else {
+            body
+        };
         let signed = Signed::for_peer(&self.signing, &d.id, action, body);
         let response = client
-            .post(format!("{}/rpc", d.address))
+            .post(format!("{address}/rpc"))
             .timeout(std::time::Duration::from_secs(if action == "complete" {
                 3600
             } else if action == "ping" || action == "pairStatus" {
@@ -413,6 +436,11 @@ impl Engine {
                 "{}",
                 body["error"].as_str().unwrap_or("Peer rejected request")
             );
+        }
+        if action == "ping" {
+            if let Ok(device) = serde_json::from_value::<Device>(body["device"].clone()) {
+                self.learn_device(&device);
+            }
         }
         Ok(body)
     }
@@ -486,6 +514,60 @@ impl Engine {
                 Ok(json!({"ok":true}))
             }
             "snapshot" => Ok(self.snapshot()),
+            "checkPeerConnection" => {
+                let device = self.peer(cmd["peerId"].as_str().context("Missing peer")?)?;
+                self.rpc(&device, "ping", json!({})).await?;
+                Ok(json!({"ok":true,"address":self.route(&device).await?}))
+            }
+            "setPeerNetwork" => {
+                let id = cmd["peerId"].as_str().context("Missing device")?;
+                self.peer(id)?;
+                let allow = cmd["allowTailscale"]
+                    .as_bool()
+                    .context("Missing network policy")?;
+                let addresses: Vec<String> = serde_json::from_value(cmd["endpoints"].clone())?;
+                if addresses.len() > 16 {
+                    bail!("Too many endpoints");
+                }
+                for address in &addresses {
+                    wire::validate_address(address)?;
+                }
+                self.journal.lock().unwrap().peer_networks.insert(
+                    id.into(),
+                    PeerNetwork {
+                        allow_tailscale: allow,
+                        endpoints: addresses,
+                    },
+                );
+                self.online.lock().unwrap().remove(id);
+                self.screen_relays
+                    .lock()
+                    .unwrap()
+                    .retain(|_, r| r.peer != id);
+                self.save()?;
+                Ok(json!({"ok":true}))
+            }
+            "resolveScreenTarget" => {
+                let id = cmd["peerId"].as_str().context("Missing peer")?;
+                let peer = self.peer(id)?;
+                if cmd["target"]["fingerprint"] != peer.fingerprint {
+                    bail!("Screen certificate mismatch");
+                }
+                let url = reqwest::Url::parse(
+                    cmd["target"]["url"]
+                        .as_str()
+                        .context("Missing screen URL")?,
+                )?;
+                let token = url
+                    .path()
+                    .strip_prefix("/screen-upload/")
+                    .context("Invalid screen upload")?;
+                if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    bail!("Invalid screen token");
+                }
+                let address = self.route(&peer).await?;
+                Ok(json!({"url":format!("{address}/screen-upload/{token}")}))
+            }
             "setPeerAddress" => {
                 let id = cmd["peerId"].as_str().context("Missing device")?;
                 let address = cmd["address"].as_str().context("Missing address")?;

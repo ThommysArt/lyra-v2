@@ -922,6 +922,7 @@ dependencies = [
  "ed25519-dalek",
  "futures-util",
  "hex",
+ "if-addrs",
  "jni",
  "mdns-sd",
  "rand 0.8.8",

@@ -3,7 +3,7 @@ use crate::Engine;
 use anyhow::{bail, Context, Result};
 use axum::{
     body::{Body, Bytes},
-    extract::{Path, State},
+    extract::{ConnectInfo, Path, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -83,6 +83,7 @@ fn denied() -> Response {
 pub async fn upload(
     State(e): State<Arc<Engine>>,
     Path(token): Path<String>,
+    ConnectInfo(source): ConnectInfo<std::net::SocketAddr>,
     body: Body,
 ) -> Response {
     let found = {
@@ -98,6 +99,10 @@ pub async fn upload(
     let Some((id, peer, tx)) = found else {
         return denied();
     };
+    if e.check_source(&peer, source.ip()).is_err() {
+        e.close_screen(&id);
+        return denied();
+    }
     let mut input = body.into_data_stream();
     loop {
         let chunk = tokio::select! {chunk=input.next()=>chunk,_=tx.closed()=>break};
@@ -111,6 +116,9 @@ pub async fn upload(
             .is_some_and(|p| p.confirmed)
             || !e.screen_relays.lock().unwrap().contains_key(&id)
         {
+            break;
+        }
+        if e.check_source(&peer, source.ip()).is_err() {
             break;
         }
         match chunk {

@@ -325,11 +325,9 @@ impl Engine {
                             json!({"id":upload_id,"offset":upload_offset,"hash":hash}),
                         );
                         let request = async {
+                            let address = engine.route(&upload_peer).await?;
                             let response = client
-                                .put(format!(
-                                    "{}/chunk/{}/{}",
-                                    upload_peer.address, upload_id, upload_offset
-                                ))
+                                .put(format!("{}/chunk/{}/{}", address, upload_id, upload_offset))
                                 .timeout(std::time::Duration::from_secs(3600))
                                 .header("x-lyra-auth", security::encode(serde_json::to_vec(&auth)?))
                                 .header(reqwest::header::CONTENT_LENGTH, want)
