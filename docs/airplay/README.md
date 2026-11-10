@@ -182,6 +182,14 @@ sit above the device frame. Stop shuts down reception. The AppImage was installe
 as the user's running dev0.0.8 release with the existing identity, profile and
 paired devices retained.
 
+The standalone Android release APK also passed compilation and release lint.
+Its package metadata is dev0.0.8, version code 9, and its APK signature verifies.
+It was installed over the existing Android 17 emulator app without resetting its
+data; Android reported the matching version and retained first-install timestamp.
+The AirPlay controls rendered, but an Android System UI ANR blocked the capture
+test, and the device-support recovery failed. The physical Pixel was disconnected.
+Neither result establishes successful Android screen capture or TV playback.
+
 The Windows x64 NSIS installer is staged alongside the Linux AppImage in
 `releases/dev/0.0.8`, with SHA-256 checksums. Its engine was cross-compiled from
 the current Rust source. Windows installation/runtime testing remains pending;

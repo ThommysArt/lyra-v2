@@ -7,13 +7,20 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 const home = homedir();
 const wrapper = join(home, ".local/bin/lyra");
-const report = JSON.parse(
-	await readFile(join(home, ".local/state/lyra/installation.json"), "utf8"),
-);
+const reportPath = join(home, ".local/state/lyra/installation.json");
+const report = JSON.parse(await readFile(reportPath, "utf8"));
 try {
+	const processEnvironment = await readFile(
+		`/proc/${report.pid}/environ`,
+		"utf8",
+	);
+	if (!processEnvironment.split("\0").includes(`APPIMAGE=${report.executable}`))
+		throw new Error(
+			"Recorded process is not the installed Lyra AppImage; run pnpm install:desktop first",
+		);
 	process.kill(report.pid, "SIGTERM");
 } catch (e) {
-	if (e.code !== "ESRCH") throw e;
+	if (e.code !== "ESRCH" && e.code !== "ENOENT") throw e;
 }
 await new Promise((resolve) => setTimeout(resolve, 1200));
 const env = { ...process.env };
@@ -23,14 +30,18 @@ const source =
 	process.env.LYRA_AIRPLAY_TEST_SOURCE || "Android device (not identified)";
 const sessionPath = "/tmp/lyra-airplay-android-session.json";
 try {
-	app = await electron.launch({ executablePath: wrapper, env });
+	app = await electron.launch({ executablePath: wrapper, env, timeout: 90000 });
 	const page = await app.firstWindow();
 	await page.getByRole("heading", { name: "Devices", exact: true }).waitFor();
-	const opened = app.waitForEvent("window");
-	await page
-		.getByRole("button", { name: "Receive AirPlay in viewer", exact: true })
-		.click();
-	const viewer = await opened;
+	const [viewer] = await Promise.all([
+		app.waitForEvent("window", { timeout: 90000 }),
+		page
+			.getByRole("button", { name: "Receive AirPlay in viewer", exact: true })
+			.click(),
+	]).catch(async (failure) => {
+		console.error(await page.getByRole("alert").allTextContents());
+		throw failure;
+	});
 	const info = await page.evaluate(() =>
 		window.lyra.airplayReceiver({ cmd: "status" }),
 	);
@@ -81,7 +92,14 @@ try {
 	await new Promise((resolve) => setTimeout(resolve, 10000));
 } finally {
 	await rm(sessionPath, { force: true });
-	await app?.close();
-	const child = spawn(wrapper, [], { env, detached: true, stdio: "ignore" });
-	child.unref();
+	try {
+		await app?.close();
+	} finally {
+		const child = spawn(wrapper, [], { env, detached: true, stdio: "ignore" });
+		child.unref();
+		await writeFile(
+			reportPath,
+			JSON.stringify({ ...report, pid: child.pid }, null, 2) + "\n",
+		);
+	}
 }
