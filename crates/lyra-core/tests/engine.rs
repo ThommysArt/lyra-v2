@@ -511,3 +511,95 @@ async fn duplicate_chunk_is_idempotent_and_text_kind_is_preserved() {
     a.stop();
     b.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn network_policy_persists_and_alternate_local_endpoint_reconnects() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let ka = security::random_key();
+    let kb = security::random_key();
+    let a = engine(&da, "A", &ka).await;
+    let b = engine(&db, "B", &kb).await;
+    a.command(json!({"action":"pair","invite":b.invite()}))
+        .await
+        .unwrap();
+    assert!(!a.allows_overlay(&b.device.id));
+    assert!(a
+        .check_source(&b.device.id, "100.83.145.32".parse().unwrap())
+        .is_err());
+    let original = a.device.id.clone();
+    a.command(json!({"action":"setPeerNetwork","peerId":b.device.id,"allowTailscale":true,"endpoints":[b.device.address]})).await.unwrap();
+    assert!(a
+        .check_source(&b.device.id, "100.83.145.32".parse().unwrap())
+        .is_ok());
+    a.command(
+        json!({"action":"setPeerAddress","peerId":b.device.id,"address":"https://127.0.0.1:1"}),
+    )
+    .await
+    .unwrap();
+    assert!(!a
+        .route(&a.peer(&b.device.id).unwrap())
+        .await
+        .unwrap()
+        .starts_with("https://100."));
+    assert!(a
+        .rpc(&a.peer(&b.device.id).unwrap(), "ping", json!({}))
+        .await
+        .is_ok());
+    // Malformed/public endpoints cannot change the saved policy.
+    assert!(a.command(json!({"action":"setPeerNetwork","peerId":b.device.id,"allowTailscale":false,"endpoints":["https://8.8.8.8:443"]})).await.is_err());
+    a.stop();
+    let a2 = engine(&da, "A", &ka).await;
+    assert_eq!(a2.device.id, original);
+    assert!(a2.allows_overlay(&b.device.id));
+    assert_eq!(
+        a2.journal.lock().unwrap().peer_networks[&b.device.id].endpoints,
+        vec![b.device.address.clone()]
+    );
+    assert!(!a2
+        .route(&a2.peer(&b.device.id).unwrap())
+        .await
+        .unwrap()
+        .starts_with("https://100."));
+    a2.command(json!({"action":"setPeerNetwork","peerId":b.device.id,"allowTailscale":false,"endpoints":["https://100.83.145.32:1"]})).await.unwrap();
+    a2.command(
+        json!({"action":"setPeerAddress","peerId":b.device.id,"address":"https://127.0.0.1:1"}),
+    )
+    .await
+    .unwrap();
+    // Learned local endpoints still win; stale/unreachable overlays never displace them.
+    assert!(!a2
+        .route(&a2.peer(&b.device.id).unwrap())
+        .await
+        .unwrap()
+        .starts_with("https://100."));
+    let mut wrong = b.device.clone();
+    wrong.fingerprint = "0".repeat(64);
+    assert!(a2.route(&wrong).await.is_err());
+    a2.stop();
+    b.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn disabled_overlay_is_never_probed_and_enabled_failure_is_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = engine(&dir, "A", &security::random_key()).await;
+    let mut unreachable = a.device.clone();
+    unreachable.id = "unreachable-test-peer".into();
+    unreachable.address = "https://100.64.0.1:9".into();
+    unreachable.endpoints.clear();
+    let start = std::time::Instant::now();
+    assert!(a.route(&unreachable).await.is_err());
+    assert!(start.elapsed() < std::time::Duration::from_millis(250));
+    a.journal.lock().unwrap().peer_networks.insert(
+        unreachable.id.clone(),
+        lyra_core::model::PeerNetwork {
+            allow_tailscale: true,
+            endpoints: vec![],
+        },
+    );
+    let start = std::time::Instant::now();
+    assert!(a.route(&unreachable).await.is_err());
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    a.stop();
+}

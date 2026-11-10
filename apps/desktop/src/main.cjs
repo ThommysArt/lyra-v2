@@ -311,7 +311,7 @@ const allowed = new Set([
 	"approvePair",
 	"rejectPair",
 	"unpair",
-	"setAutoAccept",
+	"setAutoAccept", "setPeerNetwork", "checkPeerConnection", "resolveScreenTarget",
 	"send",
 	"resume",
 	"acceptTransfer",

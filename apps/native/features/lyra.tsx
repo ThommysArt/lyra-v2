@@ -113,14 +113,14 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 					)?.device;
 					if (
 						!peer ||
-						peer.fingerprint !== target.fingerprint ||
-						new URL(peer.address).origin !== new URL(target.url).origin
+						peer.fingerprint !== target.fingerprint
 					)
 						throw new Error(
 							"Screen destination does not match the paired device",
 						);
+					const resolved = await command({ action: "resolveScreenTarget", peerId, target });
 					await Native.startScreenAsync(
-						JSON.stringify({ ...target, sessionId }),
+						JSON.stringify({ ...target, url: resolved.url, sessionId }),
 					);
 				},
 				stop: (sessionId) => Native.stopScreenAsync(sessionId),

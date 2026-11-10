@@ -386,7 +386,7 @@ function App() {
 				)}
 				{tab === "devices" && (
 					<>
-						<h2 className="section-label">Paired devices</h2>
+						<h2 className="section-label">Paired devices</h2><p className="settings-note">Your endpoints: {[snapshot?.device.address, ...(snapshot?.device.endpoints ?? [])].filter((a, i, all) => a && all.indexOf(a) === i).join(", ")}</p>
 						{!peers.length ? (
 							<div className="empty">
 								<Icon name="devices" />
@@ -561,10 +561,10 @@ function App() {
 							Closing this window keeps transfers
 							available.
 						</p>
-						<h2 className="section-label">Paired devices</h2>
+						<h2 className="section-label">Paired devices</h2><p className="settings-note">Your endpoints: {[snapshot?.device.address, ...(snapshot?.device.endpoints ?? [])].filter((a, i, all) => a && all.indexOf(a) === i).join(", ")}</p>
 						{peers.map((p) => (
 							<div className="setting-row" key={p.device.id}>
-								<span>{p.device.name}</span>
+								<div style={{flex: 1}}><span>{p.device.name}</span><PeerNetworkSettings peer={p} save={(value) => run(async () => { await media.current?.peerRevoked(p.device.id); await command(value); })} /></div>
 								<UiButton
 									className="danger-text"
 									onClick={() => {
@@ -654,3 +654,13 @@ document.documentElement.dataset.viewer=String(new URLSearchParams(location.sear
 createRoot(document.getElementById("root")!).render(
 	new URLSearchParams(location.search).has("viewer") ? <Viewer /> : <App />,
 );
+
+function PeerNetworkSettings({peer, save}: {peer: Snapshot["peers"][number]; save: (value: Command) => void}) {
+ const [address, setAddress] = useState(peer.network?.endpoints.join(", ") ?? "");
+ const update = (allowTailscale: boolean) => save({action: "setPeerNetwork", peerId: peer.device.id, allowTailscale, endpoints: address.split(",").map(a => a.trim()).filter(Boolean)});
+ return <div style={{display: "grid", gap: 6, marginTop: 6}}>
+  <label className="setting-row"><span>{peer.network?.allowTailscale ? "Local first, Tailscale fallback" : "Local only (default)"}</span><Switch aria-label={`Allow Tailscale for ${peer.device.name}`} checked={peer.network?.allowTailscale ?? false} onCheckedChange={update} /></label>
+  <div style={{display: "flex", gap: 6}}><Input aria-label={`Alternate endpoints for ${peer.device.name}`} placeholder="https://100.x.x.x:port" value={address} onChange={e => setAddress(e.target.value)} /><UiButton variant="outline" onClick={() => update(peer.network?.allowTailscale ?? false)}>Save addresses</UiButton></div>
+  <p className="settings-note">Use HTTPS IP addresses from the other device's Settings, separated by commas. Enable Tailscale on both paired devices. Screen video also needs a working media route.</p>
+ </div>;
+}
