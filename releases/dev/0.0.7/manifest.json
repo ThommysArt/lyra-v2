@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "channel": "dev",
+  "version": "0.0.7",
+  "androidVersionCode": 8,
+  "label": "dev0.0.7",
+  "createdAt": "2026-11-10T08:40:55.754Z",
+  "artifacts": [
+    {
+      "name": "Lyra-dev0.0.7-android-universal.apk",
+      "platform": "android",
+      "architecture": "universal",
+      "bytes": 164239197,
+      "sha256": "056bcafdaae2e1127f4d5bac3eb9c7c3f384d24a45361b29c48e885f062fe190",
+      "sourceRevision": "fb427e43ffd87fcdd3b7dfed024faf55d51cdb40",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-10T09:19:26.378Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.7-linux-x64.AppImage",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 144535589,
+      "sha256": "1c7f0987347782f79cd51d1125fb1118cc8253b7d510cd0b247f408491cad91c",
+      "sourceRevision": "fb427e43ffd87fcdd3b7dfed024faf55d51cdb40",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-10T09:00:27.848Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.7-linux-x64.deb",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 142050712,
+      "sha256": "40770834d4d584479cf4023b47d0f14f76142aacf40c457813f9f8d252a16466",
+      "sourceRevision": "fb427e43ffd87fcdd3b7dfed024faf55d51cdb40",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-10T09:00:25.278Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.7-linux-x64.tar.gz",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 145839758,
+      "sha256": "7577c9bbf07c5cf265df6e1288c8a745cbcdf1c9203fc2edb74c4a602e79aa57",
+      "sourceRevision": "fb427e43ffd87fcdd3b7dfed024faf55d51cdb40",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-10T09:00:26.777Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    }
+  ]
+}
