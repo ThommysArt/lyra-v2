@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("lyra", {
-	chromeInfo: () => ipcRenderer.invoke("lyra:chrome-info"),
+	airplay: (value) => ipcRenderer.invoke("lyra:airplay", value),
+ chromeInfo: () => ipcRenderer.invoke("lyra:chrome-info"),
 	windowAction: (action) => ipcRenderer.invoke("lyra:window-action", action),
 	viewerSize: (value) => ipcRenderer.invoke("lyra:viewer-size", value),
 	command: (cmd) => ipcRenderer.invoke("lyra:command", cmd),

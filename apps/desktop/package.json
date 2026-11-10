@@ -50,7 +50,8 @@
       "src/selection.cjs",
       "package.json",
       "resources/installer.nsh",
-      "resources/**/*"
+      "resources/**/*",
+      "src/airplay.cjs"
     ],
     "extraResources": [
       {

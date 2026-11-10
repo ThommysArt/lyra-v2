@@ -1,3 +1,4 @@
+import {AirPlay, type AirPlayRequest} from "./components/AirPlay";
 import {Button as ShadcnButton} from "./components/ui/button";
 import {Select,SelectTrigger,SelectValue,SelectContent,SelectItem} from "./components/ui/select";
 import {Dialog,DialogContent,DialogHeader,DialogTitle} from "./components/ui/dialog";
@@ -31,6 +32,7 @@ type SelectedContent={path:string;name:string;size:number;kind:string};
 declare global {
 	interface Window {
 		lyra: {
+   airplay: (value:AirPlayRequest)=>Promise<any>;
 			command: (cmd: Command) => Promise<any>;
 			chooseFiles: () => Promise<string[]>;
    pickContent: (kind:string)=>Promise<SelectedContent[]>;
@@ -442,6 +444,7 @@ function App() {
 							</div>
 						)}
 						{composer}
+      <AirPlay />
 						{(snapshot?.nearby ?? []).filter(
 							(d) => !peers.some((p) => p.device.id === d.id),
 						).length > 0 && (
@@ -462,6 +465,7 @@ function App() {
 				{tab === "transfers" && (
 					<div className="transfer-list">
 						{composer}
+      <AirPlay />
 						{!snapshot?.transfers.length && (
 							<div className="empty">
 								<Icon name="transfers" />

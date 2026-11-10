@@ -51,6 +51,26 @@ export async function verifyInstalled({ wrapper, profile, label, root }) {
 		await page.getByRole("button", { name: "Settings", exact: true }).click();
 		await expect(page.getByText(label, { exact: true })).toBeVisible();
 		await page.getByRole("button", { name: "Devices", exact: true }).click();
+		let airplay;
+		if (process.platform === "linux") {
+			await expect(
+				page.getByRole("heading", {
+					name: "Share screen with AirPlay",
+					exact: true,
+				}),
+			).toBeVisible();
+			const state = await page.evaluate(() =>
+				window.lyra.airplay({ cmd: "status" }),
+			);
+			if (!state.ok || state.streams?.length)
+				throw new Error("Installed AirPlay helper did not start idle");
+			// The helper's first background mDNS scan completes after five seconds.
+			await new Promise((resolve) => setTimeout(resolve, 5500));
+			const receivers = await page.evaluate(() =>
+				window.lyra.airplay({ cmd: "discover" }),
+			);
+			airplay = { helperReady: true, receivers: receivers.devices ?? [] };
+		}
 		await mkdir(join(root, "artifacts"), { recursive: true });
 		await page.screenshot({
 			path: join(root, "artifacts/installed-desktop.png"),
@@ -58,6 +78,7 @@ export async function verifyInstalled({ wrapper, profile, label, root }) {
 		if (errors.length) throw new Error(errors.join("\n"));
 		return {
 			passed: true,
+			airplay,
 			label: info.label,
 			profile: native.profile,
 			packaged: native.packaged,

@@ -78,6 +78,14 @@ function enginePath() {
 		? path.join(process.resourcesPath, "engine", executable)
 		: path.resolve(__dirname, "../../../target/debug", executable);
 }
+const airplay = require("./airplay.cjs").createAirPlay({
+ directory: path.join(app.getPath("userData"), "airplay"),
+ executable: app.isPackaged ? path.join(process.resourcesPath,"engine","doubletake") : path.resolve(__dirname,"../engine/doubletake"),
+});
+ipcMain.handle("lyra:airplay", async (event, value) => {
+ checkSender(event);
+ return airplay.command(value);
+});
 function protectKey() {
 	const dir = app.getPath("userData");
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -559,6 +567,7 @@ app
 	});
 app.on("before-quit", () => {
 	quit = true;
+ airplay.stop();
 	engine?.stdin.end();
 });
 app.on("window-all-closed", () => {});

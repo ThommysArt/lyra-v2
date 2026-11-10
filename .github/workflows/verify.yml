@@ -39,6 +39,13 @@ jobs:
         if: runner.os == 'Linux'
         env:
           LYRA_ENGINE_BINARY: target/release/lyra-engine
+      - uses: actions/setup-go@v5
+        if: runner.os == 'Linux'
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - run: node --test apps/desktop/src/airplay.test.cjs
+        if: runner.os == 'Linux'
       - run: pnpm --filter desktop package --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
