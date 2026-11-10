@@ -87,6 +87,10 @@ export function AirPlay() {
 		<section className="send-area" aria-label="AirPlay screen sharing">
 			<div className="selection-composer">
 				<h2>Share screen with AirPlay</h2>
+                <Button variant="outline" size="sm" onClick={async()=>{
+                 try{await window.lyra.airplayReceiver({cmd:"start"});const url=new URL(location.href);url.searchParams.set("viewer","1");url.searchParams.set("airplay","1");const child=window.open(url.toString(),"lyra-airplay","width=440,height=760");if(!child)throw new Error("Could not open the AirPlay viewer");}
+                 catch(e){setError(e instanceof Error?e.message:String(e));}
+                }}>Receive AirPlay in viewer</Button>
 				<p>
 					Mirror this computer to a TV on the same network. Video only. Linux
 					desktop.

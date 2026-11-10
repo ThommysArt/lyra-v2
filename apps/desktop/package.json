@@ -1,6 +1,6 @@
 {
   "name": "desktop",
-  "version": "0.0.7-dev",
+  "version": "0.0.8-dev",
   "private": true,
   "description": "Local file transfer and view-only screen sharing between paired devices",
   "author": "Lyra contributors",
@@ -51,7 +51,9 @@
       "package.json",
       "resources/installer.nsh",
       "resources/**/*",
-      "src/airplay.cjs"
+      "src/airplay.cjs",
+      "src/airplay-receiver.cjs",
+      "src/airplay-rtp.cjs"
     ],
     "extraResources": [
       {
@@ -75,7 +77,7 @@
       ],
       "requestedExecutionLevel": "asInvoker",
       "icon": "resources/icon.ico",
-      "artifactName": "Lyra-dev0.0.7-windows-${arch}-setup.${ext}"
+      "artifactName": "Lyra-dev0.0.8-windows-${arch}-setup.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -83,13 +85,13 @@
       "include": "resources/installer.nsh"
     },
     "copyright": "Copyright © 2026 Lyra contributors",
-    "artifactName": "Lyra-dev0.0.7-${os}-${arch}.${ext}"
+    "artifactName": "Lyra-dev0.0.8-${os}-${arch}.${ext}"
   },
   "desktopName": "app.lyra.share.desktop",
   "lyraRelease": {
     "channel": "dev",
-    "version": "0.0.7",
-    "androidVersionCode": 8,
-    "label": "dev0.0.7"
+    "version": "0.0.8",
+    "androidVersionCode": 9,
+    "label": "dev0.0.8"
   }
 }

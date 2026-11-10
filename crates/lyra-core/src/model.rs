@@ -25,6 +25,8 @@ pub struct Peer {
     pub device: Device,
     pub paired_at: u64,
     pub confirmed: bool,
+    #[serde(default)]
+    pub auto_approve_screen: bool,
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]

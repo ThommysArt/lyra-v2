@@ -5,8 +5,10 @@ export function NativeVideo({
 	fit,
 	onSize,
 	onError,
+    inferDimensions = false,
 }: {
 	url: string;
+    inferDimensions?: boolean;
 	paused: boolean;
 	fit: boolean;
 	onSize: (width: number, height: number) => void;
@@ -129,8 +131,7 @@ export function NativeVideo({
 						}
 						config = {
 							codec,
-							codedWidth: width,
-							codedHeight: height,
+							...(inferDimensions ? {} : {codedWidth: width, codedHeight: height}),
 							optimizeForLatency: true,
 							hardwareAcceleration: "prefer-hardware",
 						};
@@ -138,8 +139,7 @@ export function NativeVideo({
 						if (!supported.supported) {
 							config = {
 								codec,
-								codedWidth: width,
-								codedHeight: height,
+								...(inferDimensions ? {} : {codedWidth: width, codedHeight: height}),
 								optimizeForLatency: true,
 							};
 						}

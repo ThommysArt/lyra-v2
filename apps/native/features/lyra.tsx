@@ -65,6 +65,7 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 	const [composerVisible, setComposerVisible] = useState(false);
  const [fullscreen, setFullscreen] = useState(false);
 	const media = useRef<ScreenController | null>(null);
+ const snapshotRef=useRef(snapshot);snapshotRef.current=snapshot;
 	const command = async (c: Command) => {
 		const value = JSON.parse(await Native.commandAsync(JSON.stringify(c)));
 		if (value.error) throw new Error(value.error);
@@ -126,6 +127,7 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 				stop: (sessionId) => Native.stopScreenAsync(sessionId),
 			},
 			id: () => Crypto.randomUUID(),
+            autoApprove: id => snapshotRef.current?.peers.some(p=>p.confirmed&&p.device.id===id&&p.autoApproveScreen===true)===true,
 			makePeer: () =>
 				new RTCPeerConnection({ iceServers: [] }) as unknown as Peer,
 			prepareVideoSender: (peer) => {
@@ -174,7 +176,7 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 				await controller.nativeStatus(capture);
 				const s: Snapshot = await command({ action: "snapshot" });
 				if (!live) return;
-				setSnapshot(s);
+				snapshotRef.current=s;setSnapshot(s);
 				setRunning(true);
 				if (s.events.length && s.events.at(-1)!.seq < last) last = 0;
 				for (const event of s.events.filter((e) => e.seq > last)) {

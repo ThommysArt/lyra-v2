@@ -1,6 +1,7 @@
 import { requireNativeModule } from "expo";
 export default requireNativeModule("LyraEngine") as {
-	receiveFolderAsync():Promise<string>;
+	airplayAsync(value:string):Promise<string>;
+ receiveFolderAsync():Promise<string>;
  chooseReceiveFolderAsync():Promise<string>;
  resetReceiveFolderAsync():Promise<string>;
  startScreenAsync(target: string): Promise<void>;

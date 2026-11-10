@@ -42,7 +42,7 @@ export interface Snapshot {
 	protocol: number;
 	device: Device;
 	invite: string;
-	peers: { device: Device; online: boolean; confirmed: boolean; network?: { allowTailscale: boolean; endpoints: string[] } }[];
+	peers: { device: Device; online: boolean; confirmed: boolean; autoApproveScreen?: boolean; network?: { allowTailscale: boolean; endpoints: string[] } }[];
 	nearby: Device[];
 	pairings: Pairing[];
 	transfers: Transfer[];

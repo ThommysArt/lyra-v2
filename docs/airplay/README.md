@@ -1,4 +1,4 @@
-# AirPlay sender in Lyra
+# AirPlay sending and laptop reception in Lyra
 
 Lyra's Linux desktop can now start an AirPlay mirroring sender. Open Devices,
 use **Find TVs**, select a receiver or enter its IP and advertised port, then
@@ -94,8 +94,8 @@ permission handling and reconnect after stop. Record the TV model, firmware,
 advertised capabilities and first failing protocol transition when a test fails.
 Do not mistake a successful SETUP or sender `streaming` state for visible video.
 
-Windows and macOS sender integration and Android capture/transport integration
-are not implemented here. [Kite](https://github.com/itsHenry35/Kite) is an Android
+Windows and macOS integration is not implemented here. Android sending and
+laptop reception were added in dev0.0.8, as described below. [Kite](https://github.com/itsHenry35/Kite) is an Android
 sender reference with MediaProjection and Kotlin protocol code.
 [UxPlay](https://github.com/FDH2/UxPlay) is a receiver reference.
 [pyatv](https://github.com/postlund/pyatv) is useful for discovery, pairing and
@@ -124,3 +124,62 @@ available AirPlay receiver application. Do not advertise universal TV support.
 Prioritize physical validation on an AirPlay-enabled VIDAA TV. The current local
 receiver results prove protocol flow but do not establish VIDAA firmware
 compatibility. The user's TV model and firmware remain unknown.
+
+## Android sender and laptop viewer, dev0.0.8
+
+The Android Devices screen now has an AirPlay destination drawer. Discovery uses
+Android NSD, and manual IP/port entry is available when multicast is unavailable.
+The phone captures through the existing foreground MediaProjection service and
+hardware H.264 encoder. The user must grant Android's capture permission for each
+new session. Receiver PIN/password requests appear in Lyra. Pairing credentials
+are stored separately from Lyra device pairings and encrypted with an Android
+Keystore key. Video only is supported by this integration.
+
+The protocol implementation is vendored from
+[Kite](https://github.com/itsHenry35/Kite), revision
+`df4162ef47bf12b788c3a1cad692745eb9e0d9f6`, under
+`apps/native/modules/lyra-engine/third_party/kite`. Original headers, license and
+tests are retained; the unused upstream discovery/Bluetooth classes are omitted.
+The APK includes the library source and license as assets.
+
+On the laptop, **Receive AirPlay in viewer** starts a separate
+[UxPlay](https://github.com/FDH2/UxPlay) process, revision
+`05b0275cb1b726592700e47a6e0307544b3d3a52`. It opens Lyra's transparent viewer
+with its own title/control strip, pause, fit/fill, fullscreen and stop controls.
+The receiver advertises as `Lyra <hostname>`. Its temporary AirPlay password is
+shown in that viewer. Selecting the laptop in the phone's AirPlay drawer starts
+phone-to-laptop transmission; this is separate from ordinary Lyra screen sharing.
+Closing the viewer stops the receiver. The receiver is opt-in and is not started
+at application launch. Its AirPlay control port is 7101; UxPlay also uses TCP/UDP
+7100 through 7102. Host firewall and enterprise network rules still apply.
+
+UxPlay decrypts incoming H.264 and forwards RTP over a private loopback TCP
+connection. Lyra depacketizes RFC 4571/RFC 6184 into the same framed H.264 format
+used by its native screen viewer. The renderer derives codec/geometry from the
+bitstream and uses the existing WebCodecs canvas renderer. No screen recording
+file is created. The loopback HTTP endpoint has an unguessable token and is
+closed when reception stops.
+
+Linux receiver builds need CMake, pkg-config, OpenSSL, libplist and GStreamer
+base development packages in addition to the runtime plugins described above.
+Set `CMAKE` to a CMake executable or compatible wrapper when using a user-local
+build toolchain. UxPlay remains an independently replaceable executable; its
+source archive, license and build notice are included with the desktop package.
+
+`node --test apps/desktop/src/airplay-rtp.test.cjs` checks fragmented RTP and H.264
+reassembly. `node scripts/airplay-receiver-smoke.mjs` checks password-authenticated
+encrypted transmission from Doubletake through UxPlay into Lyra's framed viewer
+stream. `node scripts/airplay-viewer-smoke.mjs` checks actual decoded/presented
+frames in a separate Electron viewer using an isolated QA profile. These tests
+use synthetic video; physical Pixel capture and TV firmware compatibility must
+be reported separately.
+
+## Automatic approval for paired Lyra devices
+
+Desktop and Android Settings offer **Automatically approve screen sharing** for
+each confirmed peer, off by default. The engine persists this preference with the
+pairing. When enabled, that peer's incoming share/view requests skip Lyra's
+approval prompt. The normal capture/stream setup still runs, system capture
+permissions remain mandatory, and unknown peers do not inherit the preference.
+Removing the pairing removes the preference. AirPlay receiver authentication is
+independent and is not disabled by this setting.

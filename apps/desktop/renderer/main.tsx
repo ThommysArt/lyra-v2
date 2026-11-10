@@ -1,3 +1,4 @@
+import {AirPlayViewer} from "./components/AirPlayViewer";
 import {AirPlay, type AirPlayRequest} from "./components/AirPlay";
 import {Button as ShadcnButton} from "./components/ui/button";
 import {Select,SelectTrigger,SelectValue,SelectContent,SelectItem} from "./components/ui/select";
@@ -33,6 +34,7 @@ declare global {
 	interface Window {
 		lyra: {
    airplay: (value:AirPlayRequest)=>Promise<any>;
+   airplayReceiver:(value:{cmd:string})=>Promise<any>;
 			command: (cmd: Command) => Promise<any>;
 			chooseFiles: () => Promise<string[]>;
    pickContent: (kind:string)=>Promise<SelectedContent[]>;
@@ -135,6 +137,7 @@ function App() {
 						.platform === "android",
 			},
 			id: () => crypto.randomUUID(),
+            autoApprove: id => snapshotRef.current?.peers.some(p=>p.confirmed&&p.device.id===id&&p.autoApproveScreen===true)===true,
 			makePeer: () =>
 				new RTCPeerConnection({ iceServers: [] }) as unknown as Peer,
 			capture: async () => {
@@ -163,7 +166,7 @@ function App() {
 			try {
 				const s: Snapshot = await command({ action: "snapshot" });
 				if (!live) return;
-				setSnapshot(s);
+				snapshotRef.current=s;setSnapshot(s);
 				if (s.events.length && s.events.at(-1)!.seq < last) last = 0;
 				for (const event of s.events.filter((e) => e.seq > last)) {
 					last = event.seq;
@@ -564,7 +567,7 @@ function App() {
 						<h2 className="section-label">Paired devices</h2><p className="settings-note">Your endpoints: {[snapshot?.device.address, ...(snapshot?.device.endpoints ?? [])].filter((a, i, all) => a && all.indexOf(a) === i).join(", ")}</p>
 						{peers.map((p) => (
 							<div className="setting-row" key={p.device.id}>
-								<div style={{flex: 1}}><span>{p.device.name}</span><PeerNetworkSettings peer={p} save={(value) => run(async () => { await media.current?.peerRevoked(p.device.id); await command(value); })} /></div>
+								<div style={{flex: 1}}><span>{p.device.name}</span><label className="setting-row"><span>Automatically approve screen sharing</span><Switch aria-label={`Automatically approve screen sharing for ${p.device.name}`} checked={p.autoApproveScreen===true} onCheckedChange={enabled=>run(()=>command({action:"setScreenApproval",peerId:p.device.id,enabled}))}/></label><PeerNetworkSettings peer={p} save={(value) => run(async () => { await media.current?.peerRevoked(p.device.id); await command(value); })} /></div>
 								<UiButton
 									className="danger-text"
 									onClick={() => {
@@ -652,7 +655,7 @@ function App() {
 }
 document.documentElement.dataset.viewer=String(new URLSearchParams(location.search).has("viewer"));
 createRoot(document.getElementById("root")!).render(
-	new URLSearchParams(location.search).has("viewer") ? <Viewer /> : <App />,
+	new URLSearchParams(location.search).has("airplay") ? <AirPlayViewer/> : new URLSearchParams(location.search).has("viewer") ? <Viewer /> : <App />,
 );
 
 function PeerNetworkSettings({peer, save}: {peer: Snapshot["peers"][number]; save: (value: Command) => void}) {

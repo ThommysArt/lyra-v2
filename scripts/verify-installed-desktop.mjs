@@ -50,6 +50,14 @@ export async function verifyInstalled({ wrapper, profile, label, root }) {
 			);
 		await page.getByRole("button", { name: "Settings", exact: true }).click();
 		await expect(page.getByText(label, { exact: true })).toBeVisible();
+		for (const peer of snapshot.peers.filter((p) => p.confirmed)) {
+			await expect(
+				page.getByRole("switch", {
+					name: `Automatically approve screen sharing for ${peer.device.name}`,
+					exact: true,
+				}),
+			).toBeVisible();
+		}
 		await page.getByRole("button", { name: "Devices", exact: true }).click();
 		let airplay;
 		if (process.platform === "linux") {
@@ -59,6 +67,17 @@ export async function verifyInstalled({ wrapper, profile, label, root }) {
 					exact: true,
 				}),
 			).toBeVisible();
+			await expect(
+				page.getByRole("button", {
+					name: "Receive AirPlay in viewer",
+					exact: true,
+				}),
+			).toBeVisible();
+			const receiver = await page.evaluate(() =>
+				window.lyra.airplayReceiver({ cmd: "status" }),
+			);
+			if (receiver.state !== "idle")
+				throw new Error("Installed AirPlay receiver unexpectedly started");
 			const state = await page.evaluate(() =>
 				window.lyra.airplay({ cmd: "status" }),
 			);
