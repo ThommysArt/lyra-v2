@@ -31,25 +31,42 @@ try {
 	const info = await page.evaluate(() =>
 		window.lyra.airplayReceiver({ cmd: "status" }),
 	);
-	sender = spawn(
-		resolve("apps/desktop/engine/doubletake"),
-		[
-			"-target",
-			"127.0.0.1",
-			"-port",
-			"7101",
-			"-creds",
-			directory + "/sender.json",
-			"-test",
-			"-no-audio",
-			"-hwaccel",
-			"none",
-		],
-		{
-			env: { ...process.env, DOUBLETAKE_CODE: info.password },
-			stdio: ["ignore", "ignore", "ignore"],
-		},
-	);
+	const startSender = () =>
+		spawn(
+			resolve("apps/desktop/engine/doubletake"),
+			[
+				"-target",
+				"127.0.0.1",
+				"-port",
+				"7101",
+				"-creds",
+				directory + "/sender.json",
+				"-test",
+				"-no-audio",
+				"-hwaccel",
+				"none",
+			],
+			{
+				env: { ...process.env, DOUBLETAKE_CODE: info.password },
+				stdio: ["ignore", "ignore", "ignore"],
+			},
+		);
+	const codeCard = viewer.locator(".airplay-code-card");
+	await expect(codeCard).toBeVisible();
+	const codePresentation = await codeCard.evaluate((card) => {
+		const box = card.getBoundingClientRect();
+		return {
+			centered:
+				Math.abs(box.x + box.width / 2 - innerWidth / 2) < 2 &&
+				Math.abs(box.y + box.height / 2 - innerHeight / 2) < 2,
+			fontSize: parseFloat(
+				getComputedStyle(card.querySelector("strong")).fontSize,
+			),
+		};
+	});
+	if (!codePresentation.centered || codePresentation.fontSize < 40)
+		throw new Error("AirPlay code must be large and centered while waiting");
+	sender = startSender();
 	const canvas = viewer.getByLabel("Phone screen");
 	const controls = viewer.locator(".viewer-controls");
 	await expect(controls).toBeVisible();
@@ -90,6 +107,25 @@ try {
 		throw new Error(
 			"Unexpected decoded dimensions: " + JSON.stringify(dimensions),
 		);
+	const checkFrame = async () => {
+		const sizes = await canvas.evaluate((c) => {
+			const frame = c.closest(".device-frame"),
+				style = getComputedStyle(frame);
+			return {
+				actual: c.clientWidth / c.clientHeight,
+				expected: c.width / c.height,
+				shadow: style.boxShadow,
+			};
+		});
+		if (
+			Math.abs(sizes.actual / sizes.expected - 1) > 0.01 ||
+			sizes.shadow !== "none"
+		)
+			throw new Error(
+				"Viewer aspect ratio or shadow is incorrect: " + JSON.stringify(sizes),
+			);
+	};
+	await checkFrame();
 	await mkdir("artifacts", { recursive: true });
 	await viewer.screenshot({ path: "artifacts/airplay-viewer.png" });
 	const result = {
@@ -97,7 +133,32 @@ try {
 		...dimensions,
 		controlsAboveFrame: true,
 		transparentOuterBackground,
+		largeCenteredCodeWhileWaiting: true,
 	};
+	// Sender shutdown must clear the old frame without closing the receiver.
+	sender.kill("SIGTERM");
+	await expect
+		.poll(
+			async () =>
+				page.evaluate(() => window.lyra.airplayReceiver({ cmd: "status" })),
+			{ timeout: 6000 },
+		)
+		.toMatchObject({ state: "listening" });
+	await expect(viewer.getByRole("status")).toBeVisible();
+	await expect(viewer.locator(".device-frame")).toBeHidden();
+	result.senderStopClearsViewer = true;
+	sender = startSender();
+	await expect
+		.poll(
+			async () =>
+				Number((await canvas.getAttribute("data-presented-frames")) || 0),
+			{ timeout: 20000 },
+		)
+		.toBeGreaterThan(0);
+	await expect(viewer.locator(".device-frame")).toBeVisible();
+	await expect(viewer.getByRole("status")).toHaveCount(0);
+	await checkFrame();
+	result.reconnectInSameViewer = true;
 	await writeFile(
 		"artifacts/airplay-viewer-smoke.json",
 		JSON.stringify(result, null, 2) + "\n",

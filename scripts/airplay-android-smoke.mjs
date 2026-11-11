@@ -47,6 +47,9 @@ let app;
 const source =
 	process.env.LYRA_AIRPLAY_TEST_SOURCE || "Android device (not identified)";
 const sessionPath = "/tmp/lyra-airplay-android-session.json";
+const stopPath = "/tmp/lyra-airplay-android-stop.json";
+await rm(stopPath, { force: true });
+await rm("artifacts/airplay-android-smoke.json", { force: true });
 try {
 	app = await electron.launch({ executablePath: wrapper, env, timeout: 90000 });
 	const page = await app.firstWindow();
@@ -89,7 +92,7 @@ try {
 		.poll(
 			async () =>
 				Number((await canvas.getAttribute("data-presented-frames")) || 0),
-			{ timeout: 600000 },
+			{ timeout: 180000 },
 		)
 		.toBeGreaterThan(10);
 	const result = await canvas.evaluate((c) => ({
@@ -99,17 +102,63 @@ try {
 		height: c.height,
 	}));
 	result.source = source;
+	const geometry = await canvas.evaluate((c) => ({
+		ratioError: Math.abs(
+			c.clientWidth / c.clientHeight / (c.width / c.height) - 1,
+		),
+		shadow: getComputedStyle(c.closest(".device-frame")).boxShadow,
+	}));
+	if (geometry.ratioError > 0.01 || geometry.shadow !== "none")
+		throw new Error("Physical AirPlay viewer geometry is incorrect");
+	result.aspectRatioPreserved = true;
+	result.phoneShadowRemoved = true;
+	await expect(viewer.locator(".airplay-code-card")).toHaveCount(0);
 	await mkdir("artifacts", { recursive: true });
 	await viewer.screenshot({ path: "artifacts/airplay-android-viewer.png" });
+	console.log(
+		"Decoded phone frames received; stop AirPlay on the phone to verify receiver reset.",
+	);
+	let stopState;
+	await expect
+		.poll(
+			async () => {
+				const state = await page.evaluate(() =>
+					window.lyra.airplayReceiver({ cmd: "status" }),
+				);
+				const request = await readFile(stopPath, "utf8")
+					.then(JSON.parse)
+					.catch((e) => {
+						if (e.code === "ENOENT") return undefined;
+						throw e;
+					});
+				if (request) result.stopNotificationMs = Date.now() - request.at;
+				stopState =
+					request && state.state === "listening"
+						? "listening"
+						: request && result.stopNotificationMs > 6000
+							? "late"
+							: "waiting";
+				return stopState;
+			},
+			{ timeout: 180000 },
+		)
+		.not.toBe("waiting");
+	if (stopState !== "listening")
+		throw new Error(
+			"Phone Stop was not reflected by the desktop within six seconds",
+		);
+	await expect(viewer.locator(".device-frame")).toBeHidden();
+	await expect(viewer.locator(".airplay-code-card")).toBeVisible();
+	result.senderStopClearsViewer = true;
+	result.codeReturnsWhenSharingStops = true;
 	await writeFile(
 		"artifacts/airplay-android-smoke.json",
 		JSON.stringify(result, null, 2) + "\n",
 	);
 	console.log(JSON.stringify(result));
-	// Allow inspection and Stop control testing before the test exits.
-	await new Promise((resolve) => setTimeout(resolve, 10000));
 } finally {
 	await rm(sessionPath, { force: true });
+	await rm(stopPath, { force: true });
 	try {
 		await app?.close();
 	} finally {

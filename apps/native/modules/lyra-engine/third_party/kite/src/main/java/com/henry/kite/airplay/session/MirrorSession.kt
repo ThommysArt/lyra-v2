@@ -160,12 +160,16 @@ class MirrorSession(
         rtsp = client
 
         try {
+            // UxPlay starts its 15-second feedback deadline at the first SETUP,
+            // including a 401 challenge. Collect an advertised password before
+            // opening the connection so time spent in the dialog cannot expire it.
+            val initialPassword = if (receiver.requiresPassword) resolvePassword() else null
             client.connect()
 
             // A "require password" receiver challenges every request — pairing
             // included — so the Digest answerer must be live before the first
             // one goes out.
-            client.digestPasswordProvider = { resolvePassword() }
+            client.digestPasswordProvider = { initialPassword ?: resolvePassword() }
 
             // Modern receivers (macOS, Apple TV) pair before anything else:
             // they answer 403 to every request from an unpaired client —

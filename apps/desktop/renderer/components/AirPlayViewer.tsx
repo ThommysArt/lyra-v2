@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Chrome } from "./Chrome";
 import { Button } from "./ui/button";
 import { NativeVideo } from "./NativeVideo";
+import { useViewerFrame } from "./useViewerFrame";
 export function AirPlayViewer() {
 	const [info, setInfo] = useState({
 		state: "listening",
@@ -9,11 +10,16 @@ export function AirPlayViewer() {
 		password: "",
 		error: "",
 		url: "",
+		session: 0,
 	});
 	const [error, setError] = useState("");
 	const [paused, setPaused] = useState(false);
 	const [fit, setFit] = useState(true);
-	const [landscape, setLandscape] = useState(false);
+	const { stage, frame, onSize, landscape } = useViewerFrame(true);
+	useEffect(() => {
+		setError("");
+		setPaused(false);
+	}, [info.session]);
 	useEffect(() => {
 		let live = true,
 			timer: ReturnType<typeof setTimeout>;
@@ -24,7 +30,7 @@ export function AirPlayViewer() {
 			} catch (e) {
 				if (live) setError(String(e));
 			}
-			if (live) timer = setTimeout(poll, 1000);
+			if (live) timer = setTimeout(poll, 500);
 		};
 		void poll();
 		return () => {
@@ -63,29 +69,38 @@ export function AirPlayViewer() {
 					Stop
 				</Button>
 			</div>
-			<div className="viewer-stage">
-				<div className="device-frame">
+			<div className="viewer-stage" ref={stage}>
+				<div
+					className="device-frame"
+					ref={frame}
+					style={{
+						visibility: info.state === "sharing" ? "visible" : "hidden",
+					}}
+				>
 					{info.url && (
 						<NativeVideo
+							key={info.session}
 							url={info.url}
 							paused={paused}
 							fit={fit}
 							inferDimensions
 							onError={setError}
-							onSize={(width, height) => {
-								setLandscape(width > height);
-								void window.lyra.viewerSize({ width, height, phone: true });
-							}}
+							onEnded={() => setError("")}
+							onSize={onSize}
 						/>
 					)}
 					<span className="camera-hole" />
 				</div>
+				{info.state !== "sharing" && (
+					<div className="airplay-waiting" role="status">
+						<div className="airplay-code-card">
+							<p>Choose {info.name} on your phone</p>
+							<p>AirPlay code</p>
+							<strong aria-label="AirPlay code">{info.password || "…"}</strong>
+						</div>
+					</div>
+				)}
 			</div>
-			{info.state !== "sharing" && (
-				<p style={{ textAlign: "center" }}>
-					Choose {info.name} on your phone. AirPlay password: {info.password}
-				</p>
-			)}
 			{!!(error || info.error) && <p role="alert">{error || info.error}</p>}
 		</div>
 	);

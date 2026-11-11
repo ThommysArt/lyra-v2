@@ -164,7 +164,7 @@ await chmod(wrapper, 0o755);
 await mkdir(dirname(existingDesktop), { recursive: true });
 await writeFile(
 	existingDesktop,
-	`[Desktop Entry]\nType=Application\nName=Lyra\nComment=Files and screens between your paired devices\nIcon=lyra\nExec="${wrapper}" %U\nTerminal=false\nCategories=Network;FileTransfer;\nStartupWMClass=Lyra\nStartupNotify=true\nX-Lyra-Release=${label}\n`,
+	`[Desktop Entry]\nType=Application\nName=Lyra\nComment=Files and screens between your paired devices\nIcon=lyra\nExec="${wrapper}" %U\nTerminal=false\nCategories=Network;FileTransfer;\nStartupWMClass=lyra\nStartupNotify=true\nX-Lyra-Release=${label}\n`,
 );
 // Keep the existing pinned launcher, and hide the duplicate system menu entry.
 await writeFile(

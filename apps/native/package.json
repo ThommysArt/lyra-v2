@@ -1,6 +1,6 @@
 {
   "name": "native",
-  "version": "0.0.9-dev",
+  "version": "0.0.10-dev",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {

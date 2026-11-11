@@ -95,8 +95,10 @@ try {
 	for (const [width, height] of [
 		[640, 360],
 		[360, 640],
+		[360, 800],
+		[768, 1024],
 	]) {
-		const path = join(root, `${width}.h264`);
+		const path = join(root, `${width}x${height}.h264`);
 		execFileSync("ffmpeg", [
 			"-hide_banner",
 			"-loglevel",
@@ -278,8 +280,10 @@ try {
 			allDecoded: true,
 			latestPresented: true,
 		});
-		const expected =
-			c === 0 ? { width: 640, height: 360 } : { width: 360, height: 640 };
+		const expected = {
+			width: clips[c][0].readUInt32BE(16),
+			height: clips[c][0].readUInt32BE(20),
+		};
 		await expect
 			.poll(
 				() =>
@@ -292,6 +296,36 @@ try {
 				{ timeout: 15000 },
 			)
 			.toEqual(expected);
+		const checkRatio = async () => {
+			await expect
+				.poll(() =>
+					viewer.evaluate(() => {
+						const canvas = document.querySelector("canvas");
+						return Math.abs(
+							canvas.clientWidth /
+								canvas.clientHeight /
+								(canvas.width / canvas.height) -
+								1,
+						);
+					}),
+				)
+				.toBeLessThan(0.01);
+			await expect
+				.poll(() =>
+					viewer.evaluate(
+						() =>
+							getComputedStyle(document.querySelector(".device-frame"))
+								.boxShadow,
+					),
+				)
+				.toBe("none");
+		};
+		await checkRatio();
+		const window = await app.browserWindow(viewer);
+		await window.evaluate((w) => w.setSize(500, 500));
+		await checkRatio();
+		await window.evaluate((w) => w.setSize(360, 780));
+		await checkRatio();
 		const radii = await viewer.evaluate(() => {
 			const outer = getComputedStyle(document.querySelector(".device-frame"));
 			const inner = getComputedStyle(document.querySelector("canvas"));
@@ -319,10 +353,11 @@ try {
 		);
 		if (!pixel.slice(0, 3).some((v) => v > 10))
 			throw new Error("Canvas did not display decoded pixels");
-		report[c === 0 ? "landscape" : "portrait"] = {
+		report[`${expected.width}x${expected.height}`] = {
 			...expected,
 			decodedPixel: pixel,
 			frameRadii: radii,
+			aspectPreservedAfterWindowResize: true,
 		};
 		await mkdir("artifacts", { recursive: true });
 		await viewer.screenshot({ path: `artifacts/native-screen-${c}.png` });

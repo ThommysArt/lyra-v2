@@ -57,6 +57,8 @@ declare global {
 				width: number;
 				height: number;
 				phone: boolean;
+				insetX?: number;
+				insetY?: number;
 			}) => Promise<void>;
 		};
 		lyraViewer?: {

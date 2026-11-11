@@ -62,7 +62,7 @@ data class AirPlayReceiver(
      */
     val requiresPassword: Boolean
         get() = txtRecords["pw"]?.equals("true", ignoreCase = true)
-            ?: (txtRecords["sf"]?.toIntOrNull(16)?.and(SF_PASSWORD_FLAG) != 0)
+            ?: (((txtRecords["sf"]?.removePrefix("0x")?.toLongOrNull(16) ?: 0L) and SF_PASSWORD_FLAG.toLong()) != 0L)
 
     /** `cn` TXT key: advertised audio codecs. 0 = PCM/L16, 1 = ALAC, 2 = AAC-LC. */
     val supportsPcmAudio: Boolean

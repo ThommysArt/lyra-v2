@@ -32,7 +32,7 @@ Description: Paired local file transfer and view-only screen sharing
 	const applications = join(staging, "usr/share/applications");
 	await mkdir(applications, { recursive: true });
 	await writeFile(
-		join(applications, "app.lyra.share.desktop"),
+		join(applications, "lyra.desktop"),
 		`[Desktop Entry]
 Type=Application
 Name=Lyra
@@ -41,7 +41,7 @@ Exec=/opt/lyra/lyra %F
 Icon=lyra
 Terminal=false
 Categories=Network;FileTransfer;
-StartupWMClass=app.lyra.share
+StartupWMClass=lyra
 `,
 	);
 	const icons = join(staging, "usr/share/icons/hicolor/scalable/apps");

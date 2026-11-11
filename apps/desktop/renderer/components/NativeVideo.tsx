@@ -5,6 +5,7 @@ export function NativeVideo({
 	fit,
 	onSize,
 	onError,
+	onEnded,
     inferDimensions = false,
 }: {
 	url: string;
@@ -13,6 +14,7 @@ export function NativeVideo({
 	fit: boolean;
 	onSize: (width: number, height: number) => void;
 	onError: (error: string) => void;
+	onEnded?: () => void;
 }) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const pause = useRef(paused);
@@ -189,7 +191,10 @@ export function NativeVideo({
 				if (pending.length > 4 * 1024 * 1024 + 24)
 					throw new Error("Native stream buffer limit exceeded");
 			}
-			if (!abort.signal.aborted) throw new Error("Phone screen stream ended");
+			if (!abort.signal.aborted) {
+				if (onEnded) onEnded();
+				else throw new Error("Phone screen stream ended");
+			}
 		};
 		void run().catch((e) => {
 			if (!abort.signal.aborted) onError(String(e.message || e));

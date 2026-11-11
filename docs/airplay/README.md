@@ -167,6 +167,10 @@ base development packages in addition to the runtime plugins described above.
 Set `CMAKE` to a CMake executable or compatible wrapper when using a user-local
 build toolchain. UxPlay remains an independently replaceable executable; its
 source archive, license and build notice are included with the desktop package.
+Lyra applies `patches/uxplay-session-events.patch` to emit and flush a session-ended
+event on mirroring teardown or final control-connection closure. This lets the
+viewer discard the previous decoder/frame without relying on buffered diagnostics
+or a video-idle timeout. The included source archive contains this modification.
 
 `node --test apps/desktop/src/airplay-rtp.test.cjs` checks fragmented RTP and H.264
 reassembly. `node scripts/airplay-receiver-smoke.mjs` checks password-authenticated
@@ -203,9 +207,35 @@ rejection, manual invites, forged-token rejection, and persistence of each peer'
 screen-approval setting across a renderer reload. It does not establish network
 reachability between two physical desktops or across an enterprise access point.
 
-Physical Pixel capture, AirPlay-enabled VIDAA playback, and Tailscale media
-delivery remain separate hardware/network checks. No universal Android TV or
+AirPlay-enabled VIDAA playback and Tailscale media delivery remain separate
+hardware/network checks. No universal Android TV or
 VIDAA compatibility claim follows from the local protocol tests.
+
+### Viewer and code-entry updates in dev0.0.10
+
+The viewer fits decoded display dimensions inside the measured frame borders and
+controls. Tests cover 640×360, 360×640, 360×800 and 768×1024 streams, rotation, and
+free window resizing. The phone frame has no drop shadow. The AirPlay code is
+large and centered while waiting, disappears during sharing, and returns when the
+sender stops. X11 window classes/icons and the Wayland viewer app ID match the
+installed `lyra.desktop` launcher. The Debian package uses that same desktop ID.
+
+On receivers advertising password protection, Android collects the password before
+opening RTSP. This avoids starting the receiver's feedback deadline while the user
+is still reading the code. Missing status flags do not imply password protection;
+hexadecimal-prefixed flags are supported. Local JVM tests verify these cases and
+that no control connection opens while the password dialog waits.
+
+The standalone dev0.0.10 APK (version code 11) was installed and tested on the
+USB-connected Pixel 6 running Android 17. Its installed APK SHA-256 matches the
+staged release. Named discovery, a deliberate 20-second wait before entering the
+code, authentication, and live 864×1920 capture over local Wi-Fi passed against
+the installed Linux receiver. The image filled the frame without a drop shadow,
+and the code was hidden during video. Stopping AirPlay on the phone cleared the
+desktop frame and restored the code within the six-second test limit. The
+observed upper bound was 2.116 seconds, including device-tool UI settling.
+This validates this phone/laptop combination; TV and VIDAA firmware validation
+is still separate.
 
 ## Automatic approval for paired Lyra devices
 

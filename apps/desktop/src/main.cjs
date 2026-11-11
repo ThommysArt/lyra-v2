@@ -32,6 +32,7 @@ let window,
 	pendingFiles = [],
 	lastEvent = 0;
 app.setName("Lyra");
+if (process.platform === "linux") app.setDesktopName("lyra.desktop");
 if (process.platform === "win32") app.setAppUserModelId("app.lyra.share");
 const waiting = new Map();
 const approvedFiles = new Set();
@@ -239,6 +240,8 @@ async function makeWindow() {
 			action: "allow",
 			overrideBrowserWindowOptions: {
 				frame: false,
+				icon: path.join(__dirname, "../resources/icons/256x256.png"),
+				hasShadow: false,
 				roundedCorners: true,
 				transparent: true,
 				autoHideMenuBar: true,
@@ -452,31 +455,32 @@ ipcMain.handle("lyra:window-action", (event, action) => {
 ipcMain.handle("lyra:viewer-size", (event, value) => {
 	const target = chromeSender(event);
 	if (!viewerWindows.has(target)) throw new Error("Viewer only");
-	const { width, height, phone } = value || {};
+	const { width, height, phone, insetX = 18, insetY = 76 } = value || {};
 	if (
 		!Number.isFinite(width) ||
 		!Number.isFinite(height) ||
 		width < 1 ||
 		height < 1 ||
 		width > 16384 ||
-		height > 16384
+		height > 16384 ||
+		![insetX, insetY].every((n) => Number.isFinite(n) && n >= 0 && n <= 512)
 	)
 		return;
 	const { screen } = require("electron");
 	const current = target.getBounds();
 	const area = screen.getDisplayMatching(current).workArea;
 	const ratio = width / height;
-	const margin = phone ? 18 : 0;
-	const top = 58;
 	let h = Math.min(area.height * 0.86, phone ? 860 : 720),
-		w = (h - top - margin) * ratio + margin;
+		w = (h - insetY) * ratio + insetX;
 	if (w > area.width * 0.85) {
 		w = area.width * 0.85;
-		h = (w - margin) / ratio + margin + top;
+		h = (w - insetX) / ratio + insetY;
 	}
 	w = Math.round(Math.max(280, w));
 	h = Math.round(Math.max(260, h));
-	target.setAspectRatio(phone ? w / h : 0);
+	// The renderer fits the video during free resizing; a fixed outer-window
+	// ratio would stretch streams when the fixed-height controls are included.
+	target.setAspectRatio(0);
 	target.setBounds(
 		{
 			x: Math.max(

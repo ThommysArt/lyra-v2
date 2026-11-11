@@ -2,6 +2,7 @@ const net = require("node:net");
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
+const { createInterface } = require("node:readline");
 
 function createReceiver({ executable, name, onDiagnostic }) {
 	let child, videoServer, httpServer, videoSocket, response;
@@ -11,7 +12,20 @@ function createReceiver({ executable, name, onDiagnostic }) {
 		password = "";
 	let initial = [],
 		initialBytes = 0;
-	const status = () => ({ state, error, url, password, name });
+	let session = 0;
+	const status = () => ({ state, error, url, password, name, session });
+	const endSession = () => {
+		if (state !== "sharing" && !videoSocket) return;
+		state = child ? "listening" : "idle";
+		const socket = videoSocket;
+		videoSocket = undefined;
+		socket?.destroy();
+		initial = [];
+		initialBytes = 0;
+		session++;
+		response?.end();
+		response = undefined;
+	};
 	const stop = () => {
 		child?.kill("SIGTERM");
 		child = undefined;
@@ -99,12 +113,7 @@ function createReceiver({ executable, name, onDiagnostic }) {
 				});
 				socket.on("error", () => {});
 				socket.on("close", () => {
-					videoSocket = undefined;
-					initial = [];
-					initialBytes = 0;
-					response?.end();
-					response = undefined;
-					if (child) state = "listening";
+					if (videoSocket === socket) endSession();
 				});
 			});
 			await new Promise((resolve, reject) => {
@@ -132,12 +141,16 @@ function createReceiver({ executable, name, onDiagnostic }) {
 			const current = child;
 			const receiverPassword = password;
 			// Protocol diagnostics can contain credentials. Keep them out of application logs.
-			for (const pipe of [current.stdout, current.stderr])
-				pipe.on("data", (chunk) =>
-					onDiagnostic?.(
-						chunk.toString().replaceAll(receiverPassword, "<receiver code>"),
-					),
-				);
+			for (const pipe of [current.stdout, current.stderr]) {
+				const lines = createInterface({ input: pipe });
+				lines.on("line", (line) => {
+					if (child !== current) return;
+					// The bundled helper flushes this event even when its media
+					// pipeline stays open. Static screens never need an idle timeout.
+					if (state === "sharing" && line.trim() === "LYRA_AIRPLAY_SESSION_ENDED") endSession();
+					onDiagnostic?.(line.replaceAll(receiverPassword, "<receiver code>"));
+				});
+			}
 			await new Promise((resolve, reject) => {
 				current.once("spawn", resolve);
 				current.once("error", reject);
