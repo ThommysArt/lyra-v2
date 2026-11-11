@@ -34,7 +34,7 @@ export function AirPlay() {
 	useEffect(() => {
 		let mounted = true;
 		void window.lyra.chromeInfo().then((info) => {
-			if (mounted && info.platform === "linux") setEnabled(true);
+			if (mounted && ["linux", "win32"].includes(info.platform)) setEnabled(true);
 		});
 		return () => {
 			mounted = false;
@@ -104,8 +104,8 @@ export function AirPlay() {
 					Receive AirPlay in viewer
 				</Button>
 				<p>
-					Mirror this computer to a TV on the same network. Video only. Linux
-					desktop.
+					Mirror this computer to a TV on the same network. Video only. Linux and Windows
+					desktops.
 				</p>
 				<div className="actions">
 					<Button

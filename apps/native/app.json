@@ -2,7 +2,7 @@
   "expo": {
     "name": "Lyra",
     "slug": "lyra-v2",
-    "version": "0.0.10",
+    "version": "0.0.11",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "lyra",
@@ -25,7 +25,7 @@
         "android.permission.BLUETOOTH"
       ],
       "allowBackup": false,
-      "versionCode": 11
+      "versionCode": 12
     },
     "web": {
       "bundler": "metro",
@@ -57,9 +57,9 @@
     "extra": {
       "lyraRelease": {
         "channel": "dev",
-        "version": "0.0.10",
-        "androidVersionCode": 11,
-        "label": "dev0.0.10"
+        "version": "0.0.11",
+        "androidVersionCode": 12,
+        "label": "dev0.0.11"
       }
     }
   }

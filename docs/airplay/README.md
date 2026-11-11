@@ -96,7 +96,7 @@ permission handling and reconnect after stop. Record the TV model, firmware,
 advertised capabilities and first failing protocol transition when a test fails.
 Do not mistake a successful SETUP or sender `streaming` state for visible video.
 
-Windows and macOS integration is not implemented here. Android sending and
+Windows sending and reception were added in dev0.0.11. Native Windows capture/playback still need hardware validation. macOS integration is not implemented. Android sending and
 laptop reception were added in dev0.0.8, as described below. [Kite](https://github.com/itsHenry35/Kite) is an Android
 sender reference with MediaProjection and Kotlin protocol code.
 [UxPlay](https://github.com/FDH2/UxPlay) is a receiver reference.
@@ -283,4 +283,45 @@ ANDROID_SERIAL=<serial> node scripts/airplay-android-discovery.mjs
 
 Discovery uses AirPlay's Bonjour advertisements. This does not add AirPlay to a TV
 without a receiver, bypass receiver authentication, or overcome network isolation.
-Android and Linux sending are implemented; Windows/macOS sending is not.
+Android, Linux, and Windows sending are implemented. Windows reception is also available. macOS integration is not implemented.
+
+
+## Windows support in dev0.0.11
+
+The x64 Windows installer includes native Go AirPlay sender and receiver helpers.
+The sender uses GStreamer's D3D11 desktop capture source and the existing H.264
+pipeline. The receiver authenticates using the displayed code, decrypts legacy
+AirPlay video, and feeds the existing separate viewer window. Discovery uses
+Bonjour service advertisements. Windows Firewall may require allowing the helper
+on private networks when receiving; Lyra does not change firewall rules silently.
+
+The sender's control interface binds an ephemeral IPv4 loopback port. Lyra gets
+that port from the child process's stdout and authenticates each request with a
+random per-launch token supplied through the environment. Closing the parent's
+stdin pipe requests graceful shutdown; a Windows job object terminates capture
+children if the helper exits unexpectedly. Receiver shutdown also withdraws its
+mDNS advertisement. This does not extend screen sharing over Tailscale.
+
+`patches/doubletake-windows.patch` records changes against Doubletake revision
+`5e2f1cbe3e1070bcefec8e549c7baf884727bc00`. The build includes matching modified
+source and licenses. `scripts/windows-gstreamer-lock.json` pins the required
+MSYS2 binary and source archives by SHA-256. The staging script follows PE import
+dependencies and includes only the required plugins and DLLs, plus license texts
+and matching source archives. The runtime remains independently replaceable.
+
+Build from Git Bash with Go installed, then stage the capture runtime with Node
+24 or newer:
+
+```sh
+./scripts/build-windows-airplay.sh
+node scripts/stage-windows-gstreamer.mjs
+```
+
+On Linux, the build also produces a native test receiver. Run
+`node scripts/windows-airplay-receiver-smoke.mjs` to authenticate a synthetic
+AirPlay stream, decrypt it, decode H.264 with ffmpeg, and verify stop detection.
+The Android JVM interoperability test exercises Lyra's actual sender library
+against this receiver, including its legacy setup order, code authentication,
+and encrypted codec/frame packets. This is protocol validation on Linux, not
+proof of native Windows desktop capture or Windows viewer playback. No Windows
+machine or VM was available; the attempted Wine environment could not initialize.

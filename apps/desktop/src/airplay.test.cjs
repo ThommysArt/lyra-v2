@@ -63,10 +63,40 @@ test("unsupported platforms report availability", async () => {
 	const helper = createAirPlay({
 		directory: "/unused",
 		executable: "/unused",
-		platform: "win32",
+		platform: "darwin",
 	});
 	await assert.rejects(
 		helper.command({ cmd: "status" }),
-		/currently available on Linux/,
+		/available on Linux and Windows/,
 	);
+});
+
+test("Windows control bootstrap uses authenticated private loopback requests", async () => {
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lyra-windows-control-"));
+	const executable = path.join(dir, "helper.cjs");
+	await fs.writeFile(
+		executable,
+		`#!/usr/bin/env node
+ const net=require('node:net');const token=process.env.LYRA_AIRPLAY_CONTROL_TOKEN;
+ const server=net.createServer(socket=>{let input='';socket.on('data',chunk=>{input+=chunk;if(!input.includes('\\n'))return;const value=JSON.parse(input);socket.end(JSON.stringify({ok:!!token&&value.token===token,state:'idle',environment:process.env.LYRA_TEST_CAPTURE_ENV})+'\\n')})});
+ server.listen(0,'127.0.0.1',()=>console.log(JSON.stringify({lyraControlAddress:'127.0.0.1:'+server.address().port})));
+ `,
+		{ mode: 0o700 },
+	);
+	const helper = createAirPlay({
+		directory: path.join(dir, "profile"),
+		executable,
+		platform: "win32",
+		environment: { LYRA_TEST_CAPTURE_ENV: "present" },
+	});
+	try {
+		assert.deepEqual(await helper.command({ cmd: "status" }), {
+			ok: true,
+			state: "idle",
+			environment: "present",
+		});
+	} finally {
+		helper.stop();
+		await fs.rm(dir, { recursive: true, force: true });
+	}
 });

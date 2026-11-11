@@ -4,7 +4,12 @@ const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
 
-function createReceiver({ executable, name, onDiagnostic }) {
+function createReceiver({
+	executable,
+	name,
+	onDiagnostic,
+	platform = process.platform,
+}) {
 	let child, videoServer, httpServer, videoSocket, response;
 	let state = "idle",
 		error = "",
@@ -27,7 +32,11 @@ function createReceiver({ executable, name, onDiagnostic }) {
 		response = undefined;
 	};
 	const stop = () => {
-		child?.kill("SIGTERM");
+		const current = child;
+		if (platform === "win32" && current?.stdin) {
+			current.stdin.end();
+			setTimeout(() => current.kill(), 1000).unref();
+		} else current?.kill("SIGTERM");
 		child = undefined;
 		videoSocket?.destroy();
 		videoSocket = undefined;
@@ -44,8 +53,8 @@ function createReceiver({ executable, name, onDiagnostic }) {
 		password = "";
 	};
 	async function start() {
-		if (process.platform !== "linux")
-			throw new Error("AirPlay reception is currently available on Linux.");
+		if (!["linux", "win32"].includes(platform))
+			throw new Error("AirPlay reception is available on Linux and Windows.");
 		if (state !== "idle") return status();
 		error = "";
 		state = "starting";
@@ -86,7 +95,7 @@ function createReceiver({ executable, name, onDiagnostic }) {
 					return;
 				}
 				videoSocket = socket;
-				const parser = require("./airplay-rtp.cjs").rtpVideo((chunk) => {
+				const deliver = (chunk) => {
 					state = "sharing";
 					if (response) {
 						if (!response.write(chunk)) {
@@ -102,7 +111,11 @@ function createReceiver({ executable, name, onDiagnostic }) {
 						}
 						initial.push(chunk);
 					}
-				});
+				};
+				const parser =
+					platform === "win32"
+						? { push: deliver }
+						: require("./airplay-rtp.cjs").rtpVideo(deliver);
 				socket.on("data", (chunk) => {
 					try {
 						parser.push(chunk);
@@ -123,21 +136,28 @@ function createReceiver({ executable, name, onDiagnostic }) {
 			const pipeline = `config-interval=1 aggregate-mode=none ! rtpstreampay ! tcpclientsink host=127.0.0.1 port=${videoServer.address().port}`;
 			child = spawn(
 				executable,
-				[
-					"-n",
-					name,
-					"-nh",
-					"-p",
-					"7100",
-					"-pw",
-					password,
-					"-as",
-					"fakesink",
-					"-vrtp",
-					pipeline,
-				],
-				{ stdio: ["ignore", "pipe", "pipe"] },
+				platform === "win32"
+					? ["-name", name, "-video-port", String(videoServer.address().port)]
+					: [
+							"-n",
+							name,
+							"-nh",
+							"-p",
+							"7100",
+							"-pw",
+							password,
+							"-as",
+							"fakesink",
+							"-vrtp",
+							pipeline,
+						],
+				{
+					windowsHide: true,
+					env: { ...process.env, LYRA_AIRPLAY_RECEIVER_CODE: password },
+					stdio: [platform === "win32" ? "pipe" : "ignore", "pipe", "pipe"],
+				},
 			);
+			child.stdin?.on("error", () => {});
 			const current = child;
 			const receiverPassword = password;
 			// Protocol diagnostics can contain credentials. Keep them out of application logs.
@@ -147,7 +167,11 @@ function createReceiver({ executable, name, onDiagnostic }) {
 					if (child !== current) return;
 					// The bundled helper flushes this event even when its media
 					// pipeline stays open. Static screens never need an idle timeout.
-					if (state === "sharing" && line.trim() === "LYRA_AIRPLAY_SESSION_ENDED") endSession();
+					if (
+						state === "sharing" &&
+						line.trim() === "LYRA_AIRPLAY_SESSION_ENDED"
+					)
+						endSession();
 					onDiagnostic?.(line.replaceAll(receiverPassword, "<receiver code>"));
 				});
 			}

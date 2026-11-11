@@ -79,16 +79,23 @@ function enginePath() {
 		? path.join(process.resourcesPath, "engine", executable)
 		: path.resolve(__dirname, "../../../target/debug", executable);
 }
+const windowsGst = app.isPackaged ? path.join(process.resourcesPath, "engine/gstreamer") : path.resolve(__dirname,"../engine/gstreamer");
 const airplay = require("./airplay.cjs").createAirPlay({
+ environment: process.platform === "win32" ? {
+ PATH: path.join(windowsGst,"bin")+path.delimiter+(process.env.PATH||""),
+ GST_PLUGIN_SYSTEM_PATH_1_0: path.join(windowsGst,"lib/gstreamer-1.0"),
+ GST_PLUGIN_SCANNER: path.join(windowsGst,"libexec/gstreamer-1.0/gst-plugin-scanner.exe"),
+ GST_REGISTRY: path.join(app.getPath("userData"),"gstreamer-registry.bin"),
+ } : {},
  directory: path.join(app.getPath("userData"), "airplay"),
- executable: app.isPackaged ? path.join(process.resourcesPath,"engine","doubletake") : path.resolve(__dirname,"../engine/doubletake"),
+ executable: app.isPackaged ? path.join(process.resourcesPath,"engine",process.platform === "win32" ? "doubletake.exe" : "doubletake") : path.resolve(__dirname,process.platform === "win32" ? "../engine/doubletake.exe" : "../engine/doubletake"),
 });
 ipcMain.handle("lyra:airplay", async (event, value) => {
  checkSender(event);
  return airplay.command(value);
 });
 const airplayReceiver = require("./airplay-receiver.cjs").createReceiver({
- executable: app.isPackaged?path.join(process.resourcesPath,"engine","uxplay"):path.resolve(__dirname,"../engine/uxplay"),
+ executable: app.isPackaged?path.join(process.resourcesPath,"engine",process.platform === "win32" ? "lyra-airplay-receiver.exe" : "uxplay"):path.resolve(__dirname,process.platform === "win32" ? "../engine/lyra-airplay-receiver.exe" : "../engine/uxplay"),
  name:`Lyra ${os.hostname()}`,
 });
 ipcMain.handle("lyra:airplay-receiver",async(event,value)=>{

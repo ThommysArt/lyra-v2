@@ -40,6 +40,7 @@ function createAirPlay({
 	executable,
 	platform = process.platform,
 	extraArgs = [],
+	environment = {},
 }) {
 	let child, starting, failure;
 	// Unix sockets have a short path limit. Use a private runtime directory.
@@ -49,11 +50,12 @@ function createAirPlay({
 		process.env.XDG_RUNTIME_DIR || os.tmpdir(),
 		`lyra-airplay-${process.getuid?.() ?? "user"}-${crypto.createHash("sha256").update(directory).digest("hex").slice(0, 12)}`,
 	);
-	const socketPath = path.join(runtime, "control.sock");
+	let socketPath = path.join(runtime, "control.sock");
+	const controlToken = crypto.randomBytes(32).toString("hex");
 	async function ensure() {
-		if (platform !== "linux")
+		if (!["linux", "win32"].includes(platform))
 			throw new Error(
-				"AirPlay screen sharing is currently available on Linux.",
+				"AirPlay screen sharing is available on Linux and Windows.",
 			);
 		if (starting) return starting;
 		if (child) return;
@@ -79,10 +81,38 @@ function createAirPlay({
 					"-no-audio",
 					...extraArgs,
 				],
-				{ stdio: ["ignore", "ignore", "pipe"] },
+				{
+					windowsHide: true,
+					env: {
+						...process.env,
+						...environment,
+						LYRA_AIRPLAY_CONTROL_TOKEN: controlToken,
+					},
+					stdio: [
+						platform === "win32" ? "pipe" : "ignore",
+						platform === "win32" ? "pipe" : "ignore",
+						"pipe",
+					],
+				},
 			);
+			if (platform === "win32") {
+				const lines = require("node:readline").createInterface({
+					input: child.stdout,
+				});
+				lines.on("line", (line) => {
+					try {
+						const v = JSON.parse(line);
+						const match = /^127\.0\.0\.1:(\d+)$/.exec(
+							v.lyraControlAddress || "",
+						);
+						if (match && Number(match[1]) > 0 && Number(match[1]) <= 65535)
+							socketPath = { host: "127.0.0.1", port: Number(match[1]) };
+					} catch {}
+				});
+			}
 			// Do not log protocol output: it can contain pairing material.
 			child.stderr.resume();
+			child.stdin?.on("error", () => {});
 			const current = child;
 			current.once("error", (error) => {
 				failure = error;
@@ -95,7 +125,7 @@ function createAirPlay({
 			for (let attempt = 0; attempt < 100; attempt++) {
 				if (failure) throw failure;
 				try {
-					await request(socketPath, { cmd: "status" });
+					await request(socketPath, { cmd: "status", token: controlToken });
 					return;
 				} catch {}
 				await new Promise((resolve) => setTimeout(resolve, 50));
@@ -142,6 +172,7 @@ function createAirPlay({
 			await ensure();
 			const result = await request(socketPath, {
 				cmd: value.cmd,
+				token: controlToken,
 				target: value.target,
 				port: value.port,
 				pin: value.pin,
@@ -150,7 +181,11 @@ function createAirPlay({
 			return result;
 		},
 		stop() {
-			child?.kill("SIGTERM");
+			const current = child;
+			if (platform === "win32" && current?.stdin) {
+				current.stdin.end();
+				setTimeout(() => current.kill(), 1000).unref();
+			} else current?.kill("SIGTERM");
 		},
 	};
 }

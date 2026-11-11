@@ -1,0 +1,756 @@
+--- /dev/null
++++ b/cmd/lyra-receiver/main.go
+@@ -0,0 +1,168 @@
++// Lyra's viewer adapter for the Doubletake AirPlay receiver. LGPL-3.0.
++package main
++
++import (
++	"context"
++	"crypto/rand"
++	"doubletake/internal/airplay"
++	"encoding/binary"
++	"flag"
++	"fmt"
++	"github.com/grandcat/zeroconf"
++	"io"
++	"log"
++	"net"
++	"os"
++	"os/signal"
++	"sync"
++	"syscall"
++	"time"
++)
++
++func annex(data []byte, config bool) ([]byte, error) {
++	out := []byte{}
++	add := func(n int) error {
++		if n < 1 || n > len(data) {
++			return fmt.Errorf("invalid NAL size")
++		}
++		out = append(out, 0, 0, 0, 1)
++		out = append(out, data[:n]...)
++		data = data[n:]
++		return nil
++	}
++	if config {
++		if len(data) < 7 || data[0] != 1 {
++			return nil, fmt.Errorf("invalid AVC configuration")
++		}
++		count := int(data[5] & 31)
++		data = data[6:]
++		for group := 0; group < 2; group++ {
++			for i := 0; i < count; i++ {
++				if len(data) < 2 {
++					return nil, io.ErrUnexpectedEOF
++				}
++				n := int(binary.BigEndian.Uint16(data))
++				data = data[2:]
++				if e := add(n); e != nil {
++					return nil, e
++				}
++			}
++			if group == 0 {
++				if len(data) < 1 {
++					return nil, io.ErrUnexpectedEOF
++				}
++				count = int(data[0])
++				data = data[1:]
++			}
++		}
++	} else {
++		for len(data) > 0 {
++			if len(data) < 4 {
++				return nil, io.ErrUnexpectedEOF
++			}
++			n := int(binary.BigEndian.Uint32(data))
++			data = data[4:]
++			if e := add(n); e != nil {
++				return nil, e
++			}
++		}
++	}
++	return out, nil
++}
++func main() {
++	name := flag.String("name", "Lyra", "Receiver name")
++	port := flag.Int("video-port", 0, "Private loopback viewer port")
++	flag.Parse()
++	if *port < 1 || *port > 65535 {
++		log.Fatal("invalid viewer port")
++	}
++	var mu sync.Mutex
++	var conn net.Conn
++	var timestamp uint64
++	emit := func(h, p []byte) {
++		mu.Lock()
++		defer mu.Unlock()
++		if h == nil {
++			if conn != nil {
++				conn.Close()
++				conn = nil
++				fmt.Println("LYRA_AIRPLAY_SESSION_ENDED")
++			}
++			return
++		}
++		config := h[4] == 1
++		data, e := annex(p, config)
++		if e != nil {
++			if conn != nil {
++				conn.Close()
++				conn = nil
++			}
++			return
++		}
++		if len(data) > 4*1024*1024 {
++			return
++		}
++		if conn == nil {
++			conn, e = net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", *port), time.Second)
++			if e != nil {
++				return
++			}
++		}
++		flags := uint32(0)
++		if config {
++			flags = 2
++		} else {
++			timestamp += 33333
++			for i := 0; i+4 < len(data); i++ {
++				if data[i] == 0 && data[i+1] == 0 && data[i+2] == 0 && data[i+3] == 1 && data[i+4]&31 == 5 {
++					flags |= 1
++				}
++			}
++		}
++		header := make([]byte, 24)
++		binary.BigEndian.PutUint32(header, uint32(len(data)))
++		binary.BigEndian.PutUint64(header[4:], timestamp)
++		binary.BigEndian.PutUint32(header[12:], flags)
++		binary.BigEndian.PutUint32(header[16:], 1920)
++		binary.BigEndian.PutUint32(header[20:], 1080)
++		conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
++		if _, e = io.Copy(conn, io.MultiReader(bytesReader(header), bytesReader(data))); e != nil {
++			conn.Close()
++			conn = nil
++		}
++	}
++	id := make([]byte, 6)
++	if _, e := rand.Read(id); e != nil {
++		log.Fatal(e)
++	}
++	id[0] = (id[0] | 2) & 254
++	deviceID := fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", id[0], id[1], id[2], id[3], id[4], id[5])
++	server, e := airplay.NewReceiverServer(airplay.ReceiverConfig{ListenAddress: ":7101", DeviceID: deviceID, Profile: airplay.ReceiverProfileUxPlay, Auth: airplay.ReceiverAuthDigest, HidePasswordStatus: true, Code: os.Getenv("LYRA_AIRPLAY_RECEIVER_CODE"), Name: *name, OnVideo: emit})
++	if e != nil {
++		log.Fatal(e)
++	}
++	defer server.Close()
++	mdns, e := zeroconf.Register(*name, "_airplay._tcp", "local.", 7101, []string{"deviceid=" + deviceID, "features=0x527ffee6", "model=AppleTV3,2", "srcvers=220.68", "pw=true", "flags=0x4"}, nil)
++	if e != nil {
++		log.Fatal(e)
++	}
++	defer mdns.Shutdown()
++	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
++	defer cancel()
++	go func() { io.Copy(io.Discard, os.Stdin); cancel() }()
++	if e = server.Serve(ctx); e != nil {
++		log.Print(e)
++	}
++}
++
++type sliceReader struct{ b []byte }
++
++func bytesReader(b []byte) *sliceReader { return &sliceReader{b} }
++func (r *sliceReader) Read(p []byte) (int, error) {
++	if len(r.b) == 0 {
++		return 0, io.EOF
++	}
++	n := copy(p, r.b)
++	r.b = r.b[n:]
++	return n, nil
++}
+--- /dev/null
++++ b/cmd/lyra-receiver/main_test.go
+@@ -0,0 +1,25 @@
++package main
++
++import (
++	"bytes"
++	"testing"
++)
++
++func TestAnnexFrameAndConfiguration(t *testing.T) {
++	out, e := annex([]byte{0, 0, 0, 2, 0x65, 0x88}, false)
++	if e != nil || !bytes.Equal(out, []byte{0, 0, 0, 1, 0x65, 0x88}) {
++		t.Fatalf("frame: %x %v", out, e)
++	}
++	out, e = annex([]byte{1, 66, 0, 31, 255, 225, 0, 2, 0x67, 1, 1, 0, 2, 0x68, 2}, true)
++	if e != nil || !bytes.Equal(out, []byte{0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2}) {
++		t.Fatalf("configuration: %x %v", out, e)
++	}
++	for _, b := range [][]byte{{0}, {0, 0, 0, 8, 0x65}, {0, 0, 0, 0}} {
++		if _, e := annex(b, false); e == nil {
++			t.Fatal("accepted malformed AVCC")
++		}
++	}
++	if _, e := annex([]byte{1, 66, 0, 31, 255, 225, 0}, true); e == nil {
++		t.Fatal("accepted truncated configuration")
++	}
++}
+--- a/internal/airplay/capture.go
++++ b/internal/airplay/capture.go
+@@ -19,7 +19,6 @@
+ 	"strconv"
+ 	"strings"
+ 	"sync"
+-	"syscall"
+ 	"time"
+ 
+ 	"github.com/godbus/dbus/v5"
+@@ -223,6 +222,12 @@
+ 	if err := ValidateHWAccel(cfg.HWAccel); err != nil {
+ 		return nil, err
+ 	}
++	if runtime.GOOS == "windows" {
++		if !hasGstElement("d3d11screencapturesrc") {
++			return nil, fmt.Errorf("Windows capture requires GStreamer d3d11screencapturesrc")
++		}
++		return &CapturePreparation{ctx: ctx, cfg: cfg, kind: capturePreparationX11}, nil
++	}
+ 	kind := capturePreparationX11
+ 	if (cfg.X11WindowID != 0 || cfg.X11WindowName != "") && os.Getenv("DISPLAY") != "" {
+ 		kind = capturePreparationX11
+@@ -779,7 +784,7 @@
+ 		runtime.LockOSThread()
+ 		defer runtime.UnlockOSThread()
+ 
+-		cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
++		setCaptureProcessAttributes(cmd)
+ 		err := cmd.Start()
+ 		started <- err
+ 		if err != nil {
+@@ -1693,7 +1698,9 @@
+ 		fmt.Sprintf("show-pointer=%t", cfg.ShowCursor),
+ 	}
+ 
+-	if cfg.X11WindowID != 0 {
++	if runtime.GOOS == "windows" {
++		ximageSrcArgs = gstStage{"d3d11screencapturesrc", fmt.Sprintf("show-cursor=%t", cfg.ShowCursor)}
++	} else if cfg.X11WindowID != 0 {
+ 		ximageSrcArgs = append(ximageSrcArgs, fmt.Sprintf("xid=%d", cfg.X11WindowID))
+ 		dbg("[CAPTURE] capturing X11 window xid=0x%x", cfg.X11WindowID)
+ 	} else if cfg.X11WindowName != "" {
+--- /dev/null
++++ b/internal/airplay/job_windows.go
+@@ -0,0 +1,27 @@
++package airplay
++
++import (
++	"fmt"
++	"golang.org/x/sys/windows"
++	"unsafe"
++)
++
++var captureJob windows.Handle
++
++func init() {
++	job, e := windows.CreateJobObject(nil, nil)
++	if e != nil {
++		panic(fmt.Errorf("create capture lifetime job: %w", e))
++	}
++	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
++	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
++	if _, e = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); e != nil {
++		windows.CloseHandle(job)
++		panic(e)
++	}
++	if e = windows.AssignProcessToJobObject(job, windows.CurrentProcess()); e != nil {
++		windows.CloseHandle(job)
++		panic(fmt.Errorf("secure capture process lifetime: %w", e))
++	}
++	captureJob = job
++}
+--- /dev/null
++++ b/internal/airplay/process_linux.go
+@@ -0,0 +1,10 @@
++package airplay
++
++import (
++	"os/exec"
++	"syscall"
++)
++
++func setCaptureProcessAttributes(cmd *exec.Cmd) {
++	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
++}
+--- /dev/null
++++ b/internal/airplay/process_windows.go
+@@ -0,0 +1,10 @@
++package airplay
++
++import (
++	"os/exec"
++	"syscall"
++)
++
++func setCaptureProcessAttributes(cmd *exec.Cmd) {
++	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
++}
+--- a/internal/airplay/receiver_media.go
++++ b/internal/airplay/receiver_media.go
+@@ -31,6 +31,8 @@
+ // receiver RTSP server. BindIP must be an IPv4 or IPv6 literal. An empty value
+ // uses IPv4 loopback so tests never accidentally expose listeners on the LAN.
+ type receiverMediaConfig struct {
++	OnVideo func([]byte, []byte)
++
+ 	BindIP            string
+ 	EventEncrypted    bool
+ 	EventSharedSecret []byte
+@@ -154,6 +156,8 @@
+ // FairPlay profiles can additionally decrypt and validate video access units,
+ // making key-derivation regressions observable in protocol integration tests.
+ type receiverMediaSession struct {
++	onVideo func([]byte, []byte)
++
+ 	ctx    context.Context
+ 	cancel context.CancelFunc
+ 
+@@ -264,6 +268,7 @@
+ 		audioRTPConn:    audioRTPConn,
+ 		audioRTCPConn:   audioRTCPConn,
+ 		timingConn:      timingConn,
++		onVideo:         cfg.OnVideo,
+ 		eventEncrypted:  cfg.EventEncrypted,
+ 		eventSecret:     append([]byte(nil), cfg.EventSharedSecret...),
+ 		maxVideoPayload: maxVideoPayload,
+@@ -539,6 +544,11 @@
+ 	defer s.wg.Done()
+ 	defer s.untrackConnection(conn)
+ 	defer conn.Close()
++	defer func() {
++		if s.onVideo != nil {
++			s.onVideo(nil, nil)
++		}
++	}()
+ 
+ 	videoCipher, err := s.newLegacyVideoCipher()
+ 	if err != nil {
+@@ -568,7 +578,7 @@
+ 		}
+ 		var payload []byte
+ 		if payloadSize > 0 {
+-			if videoCipher != nil && header[4] == 0x00 {
++			if s.onVideo != nil || videoCipher != nil && header[4] == 0x00 {
+ 				payload = make([]byte, payloadSize)
+ 				n, err := io.ReadFull(conn, payload)
+ 				s.counters.videoBytes.Add(uint64(n))
+@@ -604,12 +614,17 @@
+ 			}
+ 			if videoCipher != nil {
+ 				plain := videoCipher.EncryptFrame(payload) // CTR encryption and decryption are identical.
+-				if err := validateReceiverAVCCFrame(plain, keyframe); err != nil {
++				validation := validateReceiverAVCCFrame
++				if s.onVideo != nil {
++					validation = validateViewerAVCCFrame
++				}
++				if err := validation(plain, keyframe); err != nil {
+ 					s.counters.videoCryptoErrors.Add(1)
+ 					s.counters.videoMalformed.Add(1)
+ 					dbg("[RECEIVER-VIDEO] legacy frame decryption failed validation: %v", err)
+ 					return
+ 				}
++				payload = plain
+ 				s.counters.videoDecrypted.Add(1)
+ 			}
+ 		case 0x01:
+@@ -622,6 +637,9 @@
+ 			}
+ 		case 0x02:
+ 			s.counters.videoHeartbeats.Add(1)
++		}
++		if s.onVideo != nil && (header[4] == 0 || header[4] == 1) {
++			s.onVideo(header, payload)
+ 		}
+ 	}
+ }
+@@ -893,3 +911,27 @@
+ 	})
+ 	return nil
+ }
++
++// Real legacy senders can omit the IDR header bit and include non-VCL NALs.
++// Validate lengths and H.264 NAL types; the viewer derives IDR from the payload.
++func validateViewerAVCCFrame(payload []byte, _ bool) error {
++	if len(payload) == 0 {
++		return fmt.Errorf("empty access unit")
++	}
++	for len(payload) > 0 {
++		if len(payload) < 4 {
++			return fmt.Errorf("truncated NAL length")
++		}
++		n := uint64(binary.BigEndian.Uint32(payload))
++		payload = payload[4:]
++		if n == 0 || n > uint64(len(payload)) {
++			return fmt.Errorf("invalid NAL length")
++		}
++		kind := payload[0] & 31
++		if payload[0]&128 != 0 || kind < 1 || kind > 23 {
++			return fmt.Errorf("invalid H264 NAL type")
++		}
++		payload = payload[int(n):]
++	}
++	return nil
++}
+--- a/internal/airplay/receiver_server.go
++++ b/internal/airplay/receiver_server.go
+@@ -55,6 +55,8 @@
+ // for protocol and end-to-end testing: media is validated and drained rather
+ // than rendered through a desktop player.
+ type ReceiverConfig struct {
++	OnVideo func([]byte, []byte)
++
+ 	ListenAddress string
+ 	Profile       ReceiverProfile
+ 	Auth          ReceiverAuthMode
+@@ -190,6 +192,7 @@
+ // control are protocol-faithful; encoded media is parsed/count-checked and
+ // discarded.
+ type ReceiverServer struct {
++	viewerMu    sync.Mutex
+ 	cfg         ReceiverConfig
+ 	profile     receiverProfileSpec
+ 	listener    net.Listener
+@@ -721,6 +724,8 @@
+ 	s := c.server
+ 	path := requestPath(request.uri)
+ 	switch {
++	case request.method == "OPTIONS":
++		return receiverResponse{status: 200, headers: map[string]string{"Public": "OPTIONS, SETUP, RECORD, TEARDOWN, SET_PARAMETER, GET_PARAMETER"}}, nil
+ 	case request.method == "GET" && path == "/info":
+ 		s.stats.infoRequests.Add(1)
+ 		body, err := s.infoPlist(c.sessionState != receiverSessionInitial)
+@@ -766,7 +771,7 @@
+ 	}
+ 
+ 	if receiverIsSessionRequest(request, path) || request.method == "POST" && path == "/fp-setup" {
+-		if _, verified := c.pairing.sessionKeys(); !verified {
++		if _, verified := c.pairing.sessionKeys(); !verified && !(s.cfg.OnVideo != nil && s.cfg.Auth == ReceiverAuthDigest) {
+ 			return receiverError(455, fmt.Errorf("pair-verify must complete before %s", request.method)), nil
+ 		}
+ 	}
+@@ -799,7 +804,11 @@
+ 		if c.fairplay != nil && !c.fairplay.complete() {
+ 			return receiverError(455, fmt.Errorf("FairPlay SAP must complete before SETUP")), nil
+ 		}
+-		return c.handleSetup(request), nil
++		reply := c.handleSetup(request)
++		if reply.status >= 400 && s.cfg.OnVideo != nil {
++			s.cfg.Logger.Printf("SETUP failed: %s", reply.body)
++		}
++		return reply, nil
+ 	case request.method == "RECORD":
+ 		s.stats.recordRequests.Add(1)
+ 		return c.handleRecord(), nil
+@@ -1104,7 +1113,7 @@
+ 		if len(plistBytes(setup["ekey"])) == 0 || len(plistBytes(setup["eiv"])) == 0 {
+ 			return fmt.Errorf("SETUP omitted root FairPlay ekey/eiv")
+ 		}
+-		if plistInt(setup["et"]) != 32 {
++		if plistInt(setup["et"]) != 32 && !(c.server.cfg.OnVideo!=nil && setup["et"]==nil) {
+ 			return fmt.Errorf("SETUP omitted FairPlay et=32")
+ 		}
+ 		rawKey, err := c.fairplay.unwrapKey(plistBytes(setup["ekey"]))
+@@ -1161,7 +1170,7 @@
+ 	if profile.audioSHKWithHAP && c.hap != nil && len(plistBytes(stream["shk"])) != chacha20poly1305.KeySize {
+ 		return fmt.Errorf("encrypted audio descriptor omitted 32-byte shk")
+ 	}
+-	if got := plistInt(stream["redundantAudio"]); got != audioRedundancyCount {
++	if got := plistInt(stream["redundantAudio"]); got != audioRedundancyCount && !(c.server.cfg.OnVideo != nil && stream["redundantAudio"] == nil) {
+ 		return fmt.Errorf("screen audio redundantAudio is %d, want %d", got, audioRedundancyCount)
+ 	}
+ 	return nil
+@@ -1196,6 +1205,15 @@
+ }
+ 
+ func (c *receiverConnection) nextSetupState(kind receiverSetupKind) (receiverSessionState, error) {
++	if c.server.cfg.OnVideo != nil {
++		if c.sessionState == receiverSessionControlPrepared && kind == receiverSetupVideo {
++			return receiverSessionVideoPrepared, nil
++		}
++		if c.sessionState == receiverSessionVideoPrepared && kind == receiverSetupAudio {
++			return receiverSessionVideoPrepared, nil
++		}
++	}
++
+ 	if c.server.profile.setupOrder == receiverSetupSessionFirst {
+ 		switch {
+ 		case c.sessionState == receiverSessionInitial && kind == receiverSetupControl:
+@@ -1260,11 +1278,23 @@
+ }
+ 
+ func (c *receiverConnection) ensureMedia() error {
++	if c.server.cfg.OnVideo != nil {
++		c.server.viewerMu.Lock()
++		defer c.server.viewerMu.Unlock()
++		c.server.mediaMu.Lock()
++		busy := len(c.server.activeMedia) > 0 && c.media == nil
++		c.server.mediaMu.Unlock()
++		if busy {
++			return fmt.Errorf("another sender is already sharing")
++		}
++	}
++
+ 	if c.media != nil {
+ 		return nil
+ 	}
+ 	keys, _ := c.pairing.sessionKeys()
+ 	media, err := newReceiverMediaSession(c.server.ctx, receiverMediaConfig{
++		OnVideo:           c.server.cfg.OnVideo,
+ 		BindIP:            controlLocalIP(c.conn),
+ 		EventEncrypted:    c.hap != nil,
+ 		EventSharedSecret: keys.sharedSecret,
+@@ -1296,8 +1326,11 @@
+ 		return fmt.Errorf("legacy video requires session FairPlay root material")
+ 	}
+ 	pairKeys, verified := c.pairing.sessionKeys()
++	if !verified && c.server.cfg.OnVideo == nil {
++		return fmt.Errorf("legacy AES video requires pair-verify keys")
++	}
+ 	if !verified {
+-		return fmt.Errorf("legacy AES video requires pair-verify keys")
++		mode = receiverLegacyVideoRaw
+ 	}
+ 	masterKey, err := receiverLegacyVideoMasterKey(mode, c.legacyFairPlayKey[:], pairKeys.sharedSecret)
+ 	if err != nil {
+@@ -1305,11 +1338,11 @@
+ 	}
+ 
+ 	streamKey := plistBytes(stream["shk"])
+-	if len(streamKey) != len(masterKey) || !bytes.Equal(streamKey, masterKey) {
++	if !(c.server.cfg.OnVideo != nil && len(streamKey) == 0) && (len(streamKey) != len(masterKey) || !bytes.Equal(streamKey, masterKey)) {
+ 		return fmt.Errorf("legacy video shk does not match the authenticated FairPlay session key")
+ 	}
+ 	streamIV := plistBytes(stream["shiv"])
+-	if len(streamIV) != 16 || !bytes.Equal(c.legacyFairPlayIV, streamIV) {
++	if !(c.server.cfg.OnVideo != nil && len(streamIV) == 0) && (len(streamIV) != 16 || !bytes.Equal(c.legacyFairPlayIV, streamIV)) {
+ 		return fmt.Errorf("legacy video requires stream shiv matching the session FairPlay eiv")
+ 	}
+ 	streamConnectionID := plistInt(stream["streamConnectionID"])
+--- /dev/null
++++ b/internal/airplay/viewer_packets_test.go
+@@ -0,0 +1,49 @@
++package airplay
++
++import (
++	"bufio"
++	"context"
++	"fmt"
++	"net"
++	"strings"
++	"testing"
++	"time"
++)
++
++func TestViewerAcceptsLegacyIDRWithoutHeaderFlag(t *testing.T) {
++	if e := validateViewerAVCCFrame([]byte{0, 0, 0, 2, 0x65, 0x88}, false); e != nil {
++		t.Fatal(e)
++	}
++	if e := validateViewerAVCCFrame([]byte{0, 0, 0, 1, 6}, false); e != nil {
++		t.Fatal(e)
++	}
++}
++func TestViewerRejectsMalformedNALs(t *testing.T) {
++	for _, p := range [][]byte{nil, {0}, {0, 0, 0, 0}, {0, 0, 0, 2, 1}, {0, 0, 0, 1, 0xff}, {0, 0, 0, 1, 24}} {
++		if validateViewerAVCCFrame(p, false) == nil {
++			t.Fatalf("accepted %x", p)
++		}
++	}
++}
++
++func TestViewerStillRequiresDigestBeforeUnpairedSetup(t *testing.T) {
++	server, e := NewReceiverServer(ReceiverConfig{ListenAddress: "127.0.0.1:0", Profile: ReceiverProfileUxPlay, Auth: ReceiverAuthDigest, Code: "748521", OnVideo: func([]byte, []byte) {}})
++	if e != nil {
++		t.Fatal(e)
++	}
++	defer server.Close()
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	go server.Serve(ctx)
++	conn, e := net.Dial("tcp", server.Addr().String())
++	if e != nil {
++		t.Fatal(e)
++	}
++	defer conn.Close()
++	conn.SetDeadline(time.Now().Add(time.Second))
++	fmt.Fprint(conn, "SETUP * RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 0\r\n\r\n")
++	status, e := bufio.NewReader(conn).ReadString('\n')
++	if e != nil || !strings.Contains(status, " 401 ") {
++		t.Fatalf("unauthenticated setup: %q %v", status, e)
++	}
++}
+--- a/internal/daemon/daemon.go
++++ b/internal/daemon/daemon.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"context"
++	"crypto/subtle"
+ 	"encoding/json"
+ 	"errors"
+ 	"fmt"
+@@ -10,9 +11,9 @@
+ 	"net"
+ 	"os"
+ 	"path/filepath"
++	"runtime"
+ 	"sort"
+ 	"sync"
+-	"syscall"
+ 	"time"
+ 
+ 	"doubletake/internal/airplay"
+@@ -41,6 +42,7 @@
+ 
+ // Request is a command sent to the daemon over the control socket.
+ type Request struct {
++	Token  string `json:"token,omitempty"`
+ 	Cmd    string `json:"cmd"`
+ 	Target string `json:"target,omitempty"`
+ 	Port   int    `json:"port,omitempty"`
+@@ -152,9 +154,9 @@
+ 		lockFile.Close()
+ 		return nil, fmt.Errorf("chmod daemon lock %s: %w", lockPath, err)
+ 	}
+-	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
++	if err := lockInstanceFile(lockFile); err != nil {
+ 		lockFile.Close()
+-		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
++		if isLockBusy(err) {
+ 			return nil, fmt.Errorf("another doubletake daemon is already running for %s", socketPath)
+ 		}
+ 		return nil, fmt.Errorf("lock daemon instance %s: %w", lockPath, err)
+@@ -166,7 +168,7 @@
+ 	if lockFile == nil {
+ 		return
+ 	}
+-	_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
++	unlockInstanceFile(lockFile)
+ 	_ = lockFile.Close()
+ }
+ 
+@@ -190,7 +192,7 @@
+ 		conn.Close()
+ 		return fmt.Errorf("another doubletake daemon is already running for %s", socketPath)
+ 	}
+-	if !errors.Is(dialErr, syscall.ECONNREFUSED) && !os.IsNotExist(dialErr) {
++	if !errors.Is(dialErr, connectionRefused) && !os.IsNotExist(dialErr) {
+ 		return fmt.Errorf("probe existing control socket: %w", dialErr)
+ 	}
+ 	if err := os.Remove(socketPath); err != nil && !os.IsNotExist(err) {
+@@ -370,6 +372,13 @@
+ 
+ // Run starts the daemon control socket and blocks until ctx is cancelled.
+ func (d *Daemon) Run(ctx context.Context) error {
++	if runtime.GOOS == "windows" {
++		var cancel context.CancelFunc
++		ctx, cancel = context.WithCancel(ctx)
++		defer cancel()
++		go func() { io.Copy(io.Discard, os.Stdin); cancel() }()
++	}
++
+ 	airplay.SetDebugMode(d.cfg.Debug)
+ 
+ 	// Acquire an advisory lock before removing a stale socket. Without this, a
+@@ -385,16 +394,26 @@
+ 		return err
+ 	}
+ 
+-	ln, err := net.Listen("unix", d.cfg.SocketPath)
++	network, address := "unix", d.cfg.SocketPath
++	if runtime.GOOS == "windows" {
++		network, address = "tcp", "127.0.0.1:0"
++		if os.Getenv("LYRA_AIRPLAY_CONTROL_TOKEN") == "" {
++			return fmt.Errorf("missing private control token")
++		}
++	}
++	ln, err := net.Listen(network, address)
+ 	if err != nil {
+ 		return fmt.Errorf("listen %s: %w", d.cfg.SocketPath, err)
+ 	}
+ 	// Owner-only permissions
+-	if err := os.Chmod(d.cfg.SocketPath, 0700); err != nil {
++	if err := protectControlSocket(d.cfg.SocketPath); err != nil {
+ 		ln.Close()
+ 		return fmt.Errorf("chmod socket: %w", err)
+ 	}
+ 
++	if runtime.GOOS == "windows" {
++		fmt.Printf("{\"lyraControlAddress\":\"%s\"}\n", ln.Addr().String())
++	}
+ 	// Start continuous mDNS discovery in the background
+ 	discoverCtx, discoverCancel := context.WithCancel(ctx)
+ 	d.mu.Lock()
+@@ -523,7 +542,7 @@
+ 	defer conn.Close()
+ 	conn.SetDeadline(time.Now().Add(30 * time.Second))
+ 
+-	dec := json.NewDecoder(conn)
++	dec := json.NewDecoder(io.LimitReader(conn, 1024*1024))
+ 	enc := json.NewEncoder(conn)
+ 
+ 	var req Request
+@@ -532,6 +551,10 @@
+ 		return
+ 	}
+ 
++	if runtime.GOOS == "windows" && subtle.ConstantTimeCompare([]byte(req.Token), []byte(os.Getenv("LYRA_AIRPLAY_CONTROL_TOKEN"))) != 1 {
++		enc.Encode(Response{OK: false, Error: "unauthorized"})
++		return
++	}
+ 	resp := d.handleRequest(req)
+ 	enc.Encode(resp)
+ }
+--- /dev/null
++++ b/internal/daemon/platform_linux.go
+@@ -0,0 +1,18 @@
++package daemon
++
++import (
++	"errors"
++	"os"
++	"syscall"
++)
++
++var connectionRefused = syscall.ECONNREFUSED
++
++func lockInstanceFile(f *os.File) error {
++	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
++}
++func unlockInstanceFile(f *os.File) { syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }
++func isLockBusy(e error) bool {
++	return errors.Is(e, syscall.EWOULDBLOCK) || errors.Is(e, syscall.EAGAIN)
++}
++func protectControlSocket(p string) error { return os.Chmod(p, 0700) }
+--- /dev/null
++++ b/internal/daemon/platform_windows.go
+@@ -0,0 +1,19 @@
++package daemon
++
++import (
++	"errors"
++	"golang.org/x/sys/windows"
++	"os"
++	"syscall"
++)
++
++var connectionRefused = syscall.ECONNREFUSED
++
++func lockInstanceFile(f *os.File) error {
++	return windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &windows.Overlapped{})
++}
++func unlockInstanceFile(f *os.File) {
++	windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, &windows.Overlapped{})
++}
++func isLockBusy(e error) bool             { return errors.Is(e, windows.ERROR_LOCK_VIOLATION) }
++func protectControlSocket(p string) error { return nil }
