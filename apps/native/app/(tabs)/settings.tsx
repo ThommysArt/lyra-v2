@@ -1,9 +1,9 @@
-import { transferDiagnostics } from "@lyra-v2/protocol";
+import { type Snapshot, type Command, transferDiagnostics } from "@lyra-v2/protocol";
 import { Text } from "../../features/text";
 import Constants from "expo-constants";
 import { useState, useEffect } from "react";
 import { useRouter } from "expo-router";
-import { View, Pressable, Alert } from "react-native";
+import { View, Pressable, Alert, TextInput } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import Native from "../../modules/lyra-engine";
 import { useLyra } from "../../features/lyra";
@@ -107,10 +107,10 @@ export default function Settings() {
 					}
 				/>
 			</View>
-			<Text style={s.label}>PAIRED DEVICES</Text>
+			<Text style={s.label}>PAIRED DEVICES</Text><Text selectable style={s.small}>Your endpoints: {[snapshot?.device.address, ...(snapshot?.device.endpoints ?? [])].filter((a, i, all) => a && all.indexOf(a) === i).join(", ")}</Text>
 			{snapshot?.peers.map((p) => (
 				<View style={s.row} key={p.device.id}>
-					<Text style={[s.body, { flex: 1 }]}>{p.device.name}</Text>
+					<View style={{flex: 1, gap: 8}}><Text style={s.body}>{p.device.name}</Text><View style={s.row}><Text style={[s.small,{flex:1}]}>Automatically approve screen sharing</Text><Switch label={`Automatically approve screen sharing for ${p.device.name}`} value={p.autoApproveScreen===true} onValueChange={enabled=>run(()=>command({action:"setScreenApproval",peerId:p.device.id,enabled}))}/></View><PeerNetworkSettings peer={p} save={value => run(async () => { await media.current?.peerRevoked(p.device.id); await command(value); })} /></View>
 					<Pressable
 						accessibilityRole="button"
 						accessibilityLabel={`Remove ${p.device.name}`}
@@ -189,4 +189,16 @@ export default function Settings() {
 			<MyCode visible={code} onClose={() => setCode(false)} />
 		</Page>
 	);
+}
+
+function PeerNetworkSettings({peer, save}: {peer: Snapshot["peers"][number]; save: (value: Command) => void}) {
+ const {s, colors} = useTheme();
+ const [address, setAddress] = useState(peer.network?.endpoints.join(", ") ?? "");
+ const update = (allowTailscale: boolean) => save({action: "setPeerNetwork", peerId: peer.device.id, allowTailscale, endpoints: address.split(",").map(a => a.trim()).filter(Boolean)});
+ return <View style={{gap: 8}}>
+  <View style={s.row}><Text style={[s.small, {flex: 1}]}>{peer.network?.allowTailscale ? "Local first, Tailscale fallback" : "Local only (default)"}</Text><Switch label={`Allow Tailscale for ${peer.device.name}`} value={peer.network?.allowTailscale ?? false} onValueChange={update} /></View>
+  <TextInput accessibilityLabel={`Alternate endpoints for ${peer.device.name}`} placeholder="https://100.x.x.x:port" placeholderTextColor={colors.fg} style={[s.body, {borderWidth: 1, borderColor: colors.fg, borderRadius: 8, padding: 8, fontFamily: "DMSans_400Regular"}]} autoCapitalize="none" autoCorrect={false} value={address} onChangeText={setAddress} />
+  <Button title="Save addresses" onPress={() => update(peer.network?.allowTailscale ?? false)} />
+  <Text style={s.small}>Use HTTPS IP addresses from the other device's Settings, separated by commas. Enable Tailscale on both devices. Screen video also needs a working media route.</Text>
+ </View>;
 }

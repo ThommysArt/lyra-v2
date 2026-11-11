@@ -5,12 +5,16 @@ export function NativeVideo({
 	fit,
 	onSize,
 	onError,
+	onEnded,
+    inferDimensions = false,
 }: {
 	url: string;
+    inferDimensions?: boolean;
 	paused: boolean;
 	fit: boolean;
 	onSize: (width: number, height: number) => void;
 	onError: (error: string) => void;
+	onEnded?: () => void;
 }) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const pause = useRef(paused);
@@ -129,8 +133,7 @@ export function NativeVideo({
 						}
 						config = {
 							codec,
-							codedWidth: width,
-							codedHeight: height,
+							...(inferDimensions ? {} : {codedWidth: width, codedHeight: height}),
 							optimizeForLatency: true,
 							hardwareAcceleration: "prefer-hardware",
 						};
@@ -138,8 +141,7 @@ export function NativeVideo({
 						if (!supported.supported) {
 							config = {
 								codec,
-								codedWidth: width,
-								codedHeight: height,
+								...(inferDimensions ? {} : {codedWidth: width, codedHeight: height}),
 								optimizeForLatency: true,
 							};
 						}
@@ -189,7 +191,10 @@ export function NativeVideo({
 				if (pending.length > 4 * 1024 * 1024 + 24)
 					throw new Error("Native stream buffer limit exceeded");
 			}
-			if (!abort.signal.aborted) throw new Error("Phone screen stream ended");
+			if (!abort.signal.aborted) {
+				if (onEnded) onEnded();
+				else throw new Error("Phone screen stream ended");
+			}
 		};
 		void run().catch((e) => {
 			if (!abort.signal.aborted) onError(String(e.message || e));

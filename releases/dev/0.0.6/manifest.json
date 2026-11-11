@@ -36,25 +36,24 @@
       "name": "Lyra-dev0.0.6-linux-x64.AppImage",
       "platform": "linux",
       "architecture": "x64",
-      "bytes": 138123531,
-      "sha256": "bb3f4f4824aa5c1b8491ecbc087a07b8daf52e8a3b444f16aa9ede959e73909a",
-      "sourceRevision": "6f699a9888b07dee92a34deaa292d3dd8380e1ca",
+      "bytes": 144445283,
+      "sha256": "f8a1dc2a98a763c6923ddf6a3005c81f2503f13c48c5b33afeb96075bc803ef4",
+      "sourceRevision": "1d601b4c0d54331998769772a38394c478d753b0",
       "workingTree": "modified",
-      "packagedAt": "2026-11-09T22:03:52.131Z",
+      "packagedAt": "2026-11-09T23:05:00.939Z",
       "verification": {
-        "status": "passed",
-        "report": "desktop-packaged-smoke.json"
+        "status": "not-recorded"
       }
     },
     {
       "name": "Lyra-dev0.0.6-linux-x64.deb",
       "platform": "linux",
       "architecture": "x64",
-      "bytes": 135650718,
-      "sha256": "0bc4ca835ca1c0780daaeab3a8c3deeda881f61865b3e4c55ef6b23a7eebe43f",
-      "sourceRevision": "6f699a9888b07dee92a34deaa292d3dd8380e1ca",
+      "bytes": 141957184,
+      "sha256": "7507cfb1264f5af41c37f73cb9a27562173adb4d0858155bf2ff029ffbb31c2f",
+      "sourceRevision": "1d601b4c0d54331998769772a38394c478d753b0",
       "workingTree": "modified",
-      "packagedAt": "2026-11-09T22:03:50.981Z",
+      "packagedAt": "2026-11-09T23:04:59.768Z",
       "verification": {
         "status": "not-recorded"
       }
@@ -63,11 +62,11 @@
       "name": "Lyra-dev0.0.6-linux-x64.tar.gz",
       "platform": "linux",
       "architecture": "x64",
-      "bytes": 139352144,
-      "sha256": "6bcaf5cd96ce692ac7173c03a662666c22086947c705d63627201fab0996fa33",
-      "sourceRevision": "6f699a9888b07dee92a34deaa292d3dd8380e1ca",
+      "bytes": 145744244,
+      "sha256": "23a1556bc80081306438634e7f7f1b887ef3dbf6db2d8e7fcc41c7f77c8ce21b",
+      "sourceRevision": "1d601b4c0d54331998769772a38394c478d753b0",
       "workingTree": "modified",
-      "packagedAt": "2026-11-09T22:03:51.545Z",
+      "packagedAt": "2026-11-09T23:05:00.385Z",
       "verification": {
         "status": "not-recorded"
       }

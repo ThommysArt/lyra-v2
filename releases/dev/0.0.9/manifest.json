@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "channel": "dev",
+  "version": "0.0.9",
+  "androidVersionCode": 10,
+  "label": "dev0.0.9",
+  "createdAt": "2026-11-11T00:01:50.403Z",
+  "artifacts": [
+    {
+      "name": "Lyra-dev0.0.9-android-universal.apk",
+      "platform": "android",
+      "architecture": "universal",
+      "bytes": 170490175,
+      "sha256": "3d6ce15b903d6e5805e04b072490ea686bbb8e65f1290427372f17933b66defc",
+      "sourceRevision": "ead4d723fd89d9c8abaf35aef4654d10cefaaad0",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-11T00:51:32.082Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.9-linux-x64.AppImage",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 145507219,
+      "sha256": "1b5f8392dccff6f31597218e406d61376b1b841944f7165e02605cc89259f007",
+      "sourceRevision": "ead4d723fd89d9c8abaf35aef4654d10cefaaad0",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-11T00:26:39.878Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.9-linux-x64.deb",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 143034480,
+      "sha256": "3309dabd7394f51037d790f244be23f28a42f3ccca46f2c0ed3a8500bd80efe0",
+      "sourceRevision": "ead4d723fd89d9c8abaf35aef4654d10cefaaad0",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-11T00:26:37.588Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.9-linux-x64.tar.gz",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 146831927,
+      "sha256": "dbc2bb0aad48e4f6e6198161f2e39740dc46745d354d82c951b220b475f6ec29",
+      "sourceRevision": "ead4d723fd89d9c8abaf35aef4654d10cefaaad0",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-11T00:26:38.143Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.9-windows-x64-setup.exe",
+      "platform": "windows",
+      "architecture": "x64",
+      "bytes": 118512019,
+      "sha256": "dcc9facdba14c8434a9a82cadfeb4d12e68c56252cfeaf3bb3fce3d74fcd392e",
+      "sourceRevision": "ead4d723fd89d9c8abaf35aef4654d10cefaaad0",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-11T00:39:14.390Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    }
+  ]
+}

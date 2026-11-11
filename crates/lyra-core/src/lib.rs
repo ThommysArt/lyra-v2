@@ -1,6 +1,7 @@
 #[cfg(target_os = "android")]
 mod android;
 pub mod model;
+mod routing;
 mod screen;
 pub mod security;
 pub mod storage;
@@ -25,7 +26,7 @@ use std::{
 pub const CHUNK: usize = 16 * 1024 * 1024;
 pub struct Engine {
     pub qr_token: String,
-    pub progress: Mutex<BTreeMap<String, u64>>,
+    pub progress: Mutex<BTreeMap<String, BTreeMap<u64, u64>>>,
     pub config: Config,
     pub device: Device,
     pub address: Mutex<String>,
@@ -38,6 +39,7 @@ pub struct Engine {
     pub sequence: AtomicU64,
     pub replay: Mutex<BTreeMap<String, u64>>,
     pub clients: Mutex<BTreeMap<String, reqwest::Client>>,
+    pub local_routes: Mutex<BTreeMap<String, routing::LocalRoute>>,
     pub receive_activity: Mutex<BTreeMap<String, tokio::time::Instant>>,
     pub transfer_started: Mutex<BTreeMap<String, (u64, std::time::Instant)>>,
     pub transfer_rates: Mutex<BTreeMap<String, (u64, std::time::Instant, f64)>>,
@@ -75,6 +77,7 @@ impl Engine {
             fingerprint: digest(security::decode(&secrets.certificate)?),
             address: format!("https://{host}:{port}"),
             platform: config.platform.clone(),
+            endpoints: vec![],
         };
         let journal_path = root.join("journal.json");
         // A durable replacement left by a crash wins over the old journal.
@@ -130,6 +133,7 @@ impl Engine {
             sequence: AtomicU64::new(0),
             replay: Mutex::new(BTreeMap::new()),
             clients: Mutex::new(BTreeMap::new()),
+            local_routes: Mutex::new(BTreeMap::new()),
             transfer_rates: Mutex::new(BTreeMap::new()),
             receive_activity: Mutex::new(BTreeMap::new()),
             transfer_started: Mutex::new(BTreeMap::new()),
@@ -245,8 +249,8 @@ impl Engine {
                         .progress
                         .lock()
                         .unwrap()
-                        .get(&t.id)
-                        .copied()
+                        .get_mut(&t.id)
+                        .map(|chunks| transfer::progress_position(chunks, t.offset, t.size))
                         .unwrap_or(t.offset)
                         .max(t.offset);
                     let current = position.saturating_sub(sample.0) as f64 / elapsed;
@@ -268,11 +272,12 @@ impl Engine {
                 v
             })
             .collect();
-        json!({"protocol":1,"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
+        json!({"protocol":1,"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"autoApproveScreen":p.auto_approve_screen,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
     }
     pub fn current_device(&self) -> Device {
         let mut d = self.device.clone();
         d.address = self.address.lock().unwrap().clone();
+        d.endpoints = self.local_endpoints();
         d
     }
     pub fn invite(&self) -> String {
@@ -292,9 +297,11 @@ impl Engine {
             .unwrap_or_else(|| self.config.downloads.clone())
     }
     pub fn revoke(&self, id: &str, remote: bool) {
+        self.local_routes.lock().unwrap().remove(id);
         let mut j = self.journal.lock().unwrap();
         let existed = j.peers.remove(id).is_some();
         j.peer_sessions.remove(id);
+
         j.pairings.retain(|_, p| p.device.id != id);
         for t in j
             .transfers
@@ -321,6 +328,19 @@ impl Engine {
             .unwrap()
             .notices
             .retain(|n| n.id != notice.id);
+        if !self
+            .journal
+            .lock()
+            .unwrap()
+            .peers
+            .contains_key(&notice.device.id)
+        {
+            self.journal
+                .lock()
+                .unwrap()
+                .peer_networks
+                .remove(&notice.device.id);
+        }
         self.save()?;
         Ok(())
     }
@@ -393,9 +413,15 @@ impl Engine {
                 client
             }
         };
+        let address = self.route(d).await?;
+        let body = if action == "ping" {
+            json!({"device":self.current_device()})
+        } else {
+            body
+        };
         let signed = Signed::for_peer(&self.signing, &d.id, action, body);
         let response = client
-            .post(format!("{}/rpc", d.address))
+            .post(format!("{address}/rpc"))
             .timeout(std::time::Duration::from_secs(if action == "complete" {
                 3600
             } else if action == "ping" || action == "pairStatus" {
@@ -405,7 +431,17 @@ impl Engine {
             }))
             .json(&signed)
             .send()
-            .await?;
+            .await;
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                if action != "ping" {
+                    self.forget_local_route(&d.id, &address);
+                }
+                return Err(error.into());
+            }
+        };
+        self.confirm_local_route(d, &address);
         let status = response.status();
         let body: Value = response.json().await?;
         if !status.is_success() {
@@ -413,6 +449,11 @@ impl Engine {
                 "{}",
                 body["error"].as_str().unwrap_or("Peer rejected request")
             );
+        }
+        if action == "ping" {
+            if let Ok(device) = serde_json::from_value::<Device>(body["device"].clone()) {
+                self.learn_device(&device);
+            }
         }
         Ok(body)
     }
@@ -450,6 +491,7 @@ impl Engine {
             j.peers.insert(
                 p.device.id.clone(),
                 Peer {
+                    auto_approve_screen: false,
                     device: p.device.clone(),
                     paired_at: now(),
                     confirmed: false,
@@ -486,10 +528,82 @@ impl Engine {
                 Ok(json!({"ok":true}))
             }
             "snapshot" => Ok(self.snapshot()),
+            "checkPeerConnection" => {
+                let device = self.peer(cmd["peerId"].as_str().context("Missing peer")?)?;
+                self.rpc(&device, "ping", json!({})).await?;
+                Ok(json!({"ok":true,"address":self.route(&device).await?}))
+            }
+            "setScreenApproval" => {
+                let id = cmd["peerId"].as_str().context("Missing peer")?;
+                let enabled = cmd["enabled"]
+                    .as_bool()
+                    .context("Missing approval setting")?;
+                {
+                    let mut j = self.journal.lock().unwrap();
+                    let peer = j.peers.get_mut(id).context("Unknown paired device")?;
+                    if !peer.confirmed {
+                        bail!("Confirm this device first");
+                    }
+                    peer.auto_approve_screen = enabled;
+                }
+                self.save()?;
+                Ok(json!({"ok":true}))
+            }
+            "setPeerNetwork" => {
+                let id = cmd["peerId"].as_str().context("Missing device")?;
+                self.peer(id)?;
+                let allow = cmd["allowTailscale"]
+                    .as_bool()
+                    .context("Missing network policy")?;
+                let addresses: Vec<String> = serde_json::from_value(cmd["endpoints"].clone())?;
+                if addresses.len() > 16 {
+                    bail!("Too many endpoints");
+                }
+                for address in &addresses {
+                    wire::validate_address(address)?;
+                }
+                self.journal.lock().unwrap().peer_networks.insert(
+                    id.into(),
+                    PeerNetwork {
+                        allow_tailscale: allow,
+                        endpoints: addresses,
+                    },
+                );
+                self.online.lock().unwrap().remove(id);
+                self.local_routes.lock().unwrap().remove(id);
+                self.screen_relays
+                    .lock()
+                    .unwrap()
+                    .retain(|_, r| r.peer != id);
+                self.save()?;
+                Ok(json!({"ok":true}))
+            }
+            "resolveScreenTarget" => {
+                let id = cmd["peerId"].as_str().context("Missing peer")?;
+                let peer = self.peer(id)?;
+                if cmd["target"]["fingerprint"] != peer.fingerprint {
+                    bail!("Screen certificate mismatch");
+                }
+                let url = reqwest::Url::parse(
+                    cmd["target"]["url"]
+                        .as_str()
+                        .context("Missing screen URL")?,
+                )?;
+                let token = url
+                    .path()
+                    .strip_prefix("/screen-upload/")
+                    .context("Invalid screen upload")?;
+                if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    bail!("Invalid screen token");
+                }
+                let address = self.route(&peer).await?;
+                Ok(json!({"url":format!("{address}/screen-upload/{token}")}))
+            }
             "setPeerAddress" => {
                 let id = cmd["peerId"].as_str().context("Missing device")?;
                 let address = cmd["address"].as_str().context("Missing address")?;
                 wire::validate_address(address)?;
+                self.local_routes.lock().unwrap().remove(id);
                 {
                     let mut j = self.journal.lock().unwrap();
                     let known =

@@ -6,14 +6,14 @@ use crate::{
 use anyhow::{bail, Context, Result};
 use axum::{
     body::Body,
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post, put},
     Json, Router,
 };
 use serde_json::{json, Value};
 use std::{
-    net::{IpAddr, TcpListener},
+    net::{IpAddr, SocketAddr, TcpListener},
     sync::Arc,
 };
 
@@ -35,11 +35,13 @@ pub fn validate_address(address: &str) -> Result<()> {
         .parse()
         .context("Device address must contain an IP")?;
     let local = match ip {
-        IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local(),
+        IpAddr::V4(a) => {
+            a.is_private() || a.is_loopback() || a.is_link_local() || crate::routing::overlay_ip(ip)
+        }
         IpAddr::V6(a) => a.is_loopback() || a.is_unique_local() || a.is_unicast_link_local(),
     };
     if !local {
-        bail!("Only local-network endpoints are supported in v1");
+        bail!("Only local or Tailscale IPv4 endpoints are supported");
     }
     Ok(())
 }
@@ -78,7 +80,7 @@ pub async fn serve(e: Arc<Engine>, listener: TcpListener) -> Result<()> {
     tokio::spawn(async move {
         if let Err(error) = axum_server::from_tcp_rustls(listener, tls)
             .handle(handle)
-            .serve(app.into_make_service())
+            .serve(app.into_make_service_with_connect_info::<SocketAddr>())
             .await
         {
             e.event("fatal", json!({"error":error.to_string()}));
@@ -86,8 +88,18 @@ pub async fn serve(e: Arc<Engine>, listener: TcpListener) -> Result<()> {
     });
     Ok(())
 }
-async fn rpc(State(e): State<Arc<Engine>>, Json(s): Json<Signed>) -> (StatusCode, Json<Value>) {
-    reply(dispatch(&e, s).await)
+async fn rpc(
+    State(e): State<Arc<Engine>>,
+    ConnectInfo(source): ConnectInfo<SocketAddr>,
+    Json(s): Json<Signed>,
+) -> (StatusCode, Json<Value>) {
+    reply(
+        async {
+            e.check_source(&digest(&s.key), source.ip())?;
+            dispatch(&e, s).await
+        }
+        .await,
+    )
 }
 async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
     let unpaired = matches!(
@@ -181,6 +193,7 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
                 j.peers.insert(
                     id.clone(),
                     Peer {
+                        auto_approve_screen: false,
                         device: p.device.clone(),
                         confirmed: true,
                         paired_at: now(),
@@ -245,6 +258,9 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
             Ok(json!({"ok":true}))
         }
         "ping" => {
+            if let Ok(device) = serde_json::from_value::<Device>(s.body["device"].clone()) {
+                e.learn_device(&device);
+            }
             e.online.lock().unwrap().insert(id, now());
             Ok(json!({"protocol":1,"device":e.current_device()}))
         }
@@ -259,7 +275,7 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
             {
                 let mut value = serde_json::to_value(t)?;
                 value["maxChunkSize"] = json!(CHUNK);
-                value["pipeline"] = json!(2);
+                value["pipeline"] = json!(4);
                 Ok(value)
             }
         }
@@ -284,6 +300,7 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
 async fn chunk(
     State(e): State<Arc<Engine>>,
     Path((id, offset)): Path<(String, u64)>,
+    ConnectInfo(source): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     body: Body,
 ) -> (StatusCode, Json<Value>) {
@@ -296,6 +313,7 @@ async fn chunk(
             let s: Signed = serde_json::from_slice(&security::decode(signature)?)?;
             e.verify(&s, "chunk", true)?;
             let peer = digest(&s.key);
+            e.check_source(&peer, source.ip())?;
             {
                 let journal = e.journal.lock().unwrap();
                 let transfer = journal.transfers.get(&id).context("Unknown transfer")?;
@@ -329,10 +347,13 @@ async fn chunk(
                     .lock()
                     .unwrap()
                     .insert(id.clone(), tokio::time::Instant::now());
-                let position = offset + body.len() as u64;
                 let mut progress = e.progress.lock().unwrap();
-                let p = progress.entry(id.clone()).or_default();
-                *p = (*p).max(position);
+                let p = progress
+                    .entry(id.clone())
+                    .or_default()
+                    .entry(offset)
+                    .or_default();
+                *p = (*p).max(body.len() as u64);
             }
 
             let read_ms = read_started.elapsed().as_secs_f64() * 1000.0;
@@ -404,10 +425,18 @@ pub fn discovery(e: Arc<Engine>, port: u16) -> Result<()> {
                     name: get("name").chars().take(80).collect(),
                     platform: get("platform"),
                     address: String::new(),
+                    endpoints: vec![],
                 };
                 if d.id != digest(&d.key) || d.fingerprint.len() != 64 {
                     continue;
                 }
+                let mut d = d;
+                d.endpoints = addresses
+                    .iter()
+                    .map(|ip| format!("https://{ip}:{}", info.get_port()))
+                    .filter(|a| validate_address(a).is_ok())
+                    .take(16)
+                    .collect();
                 let port = info.get_port();
                 let engine = e.clone();
                 runtime.spawn(async move {
@@ -417,7 +446,11 @@ pub fn discovery(e: Arc<Engine>, port: u16) -> Result<()> {
                         return;
                     };
                     let mut probes = tokio::task::JoinSet::new();
-                    for ip in addresses.into_iter().take(16) {
+                    for ip in addresses
+                        .into_iter()
+                        .filter(|ip| !crate::routing::overlay_ip(IpAddr::V4(*ip)))
+                        .take(16)
+                    {
                         let address = format!("https://{ip}:{port}");
                         if validate_address(&address).is_err() {
                             continue;

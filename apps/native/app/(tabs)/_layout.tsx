@@ -45,6 +45,9 @@ export default function Layout() {
 					)}
 					tintColor={colors.fg}
 					inactiveTintColor={colors.secondary}
+					expandedHeight={94}
+					compactHeight={82}
+					expandedHorizontalInset={8}
 					selectionDragEnabled
 					onTabSelected={({ nativeEvent }) => {
 						tabBarController.expand();
@@ -56,10 +59,10 @@ export default function Layout() {
 					}}
 					style={{
 						position: "absolute",
-						left: "10%",
-						right: "10%",
+						left: 16,
+						right: 16,
 						bottom: 0,
-						height: 78,
+						height: 94,
 					}}
 				/>
 			)}

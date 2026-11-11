@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "channel": "dev",
+  "version": "0.0.10",
+  "androidVersionCode": 11,
+  "label": "dev0.0.10",
+  "createdAt": "2026-11-11T11:01:19.414Z",
+  "artifacts": [
+    {
+      "name": "Lyra-dev0.0.10-android-universal.apk",
+      "platform": "android",
+      "architecture": "universal",
+      "bytes": 170491578,
+      "sha256": "4833dc96f30aadd42c6ed5ca7d6929b444001c27b1cb9cdb11b9bc22121e080f",
+      "sourceRevision": "7807bcbb8463009c50c6e09fce3eb6ea2c8037db",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-11T11:24:34.357Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.10-linux-x64.AppImage",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 145511368,
+      "sha256": "f607c465012ce252b9dee2c16336f44901eae0d30e7564f5a43ffe725f470f14",
+      "sourceRevision": "7807bcbb8463009c50c6e09fce3eb6ea2c8037db",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-11T11:32:36.515Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.10-linux-x64.deb",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 143036184,
+      "sha256": "f5e8e864de5f063f36682192b6edfdeb5cffa8ab4b87a6e442aabc620b7d725a",
+      "sourceRevision": "7807bcbb8463009c50c6e09fce3eb6ea2c8037db",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-11T11:32:34.616Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.10-linux-x64.tar.gz",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 146834545,
+      "sha256": "c009eb3b7639b650c47d8566801ca5612817436e9ce6cc4322357aa85169898f",
+      "sourceRevision": "7807bcbb8463009c50c6e09fce3eb6ea2c8037db",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-11T11:32:35.552Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.10-windows-x64-setup.exe",
+      "platform": "windows",
+      "architecture": "x64",
+      "bytes": 118512975,
+      "sha256": "8548f3955b9dc97f1ab02386406dbf6cff1e8fdf768ff467a4bb49ae0ce5dacd",
+      "sourceRevision": "7807bcbb8463009c50c6e09fce3eb6ea2c8037db",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-11T11:33:07.971Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { NativeVideo } from "./NativeVideo";
 import { Chrome } from "./Chrome";
+import { useViewerFrame } from "./useViewerFrame";
 export function Viewer() {
 	const video = useRef<HTMLVideoElement>(null);
 	const [nativeUrl, setNativeUrl] = useState<string>();
@@ -8,7 +9,7 @@ export function Viewer() {
 	const [phone, setPhone] = useState(false);
 	const [rotating, setRotating] = useState(true);
 	const [paused, setPaused] = useState(false);
-	const [landscape, setLandscape] = useState(false);
+	const { stage, frame, onSize, landscape } = useViewerFrame(phone);
 	const [fit, setFit] = useState(true);
 	useEffect(() => {
 		const pixels = () =>
@@ -52,14 +53,9 @@ export function Viewer() {
 		const resize = () => {
 			if (!element.videoWidth) return;
 			setRotating(true);
-			setLandscape(element.videoWidth > element.videoHeight);
+			onSize(element.videoWidth, element.videoHeight);
 			clearTimeout(timer);
 			timer = setTimeout(() => {
-				void window.lyra.viewerSize({
-					width: element.videoWidth,
-					height: element.videoHeight,
-					phone: !!window.opener?.lyraViewer?.phone,
-				});
 				timer = setTimeout(() => setRotating(false), 220);
 			}, 160);
 		};
@@ -78,8 +74,8 @@ export function Viewer() {
 			className={`viewer-shell ${phone ? "phone-viewer" : ""} ${landscape ? "landscape" : ""}`}
 		>
 			<Chrome title={name} />
-			<div className={`viewer-stage ${rotating ? "reorienting" : ""}`}>
-				<div className={phone ? "device-frame" : "display-frame"}>
+			<div ref={stage} className={`viewer-stage ${rotating ? "reorienting" : ""}`}>
+				<div ref={frame} className={phone ? "device-frame" : "display-frame"}>
 					{nativeUrl ? (
 						<NativeVideo
 							url={nativeUrl}
@@ -87,8 +83,7 @@ export function Viewer() {
 							fit={fit}
 							onSize={(width, height) => {
 								setRotating(true);
-								setLandscape(width > height);
-								void window.lyra.viewerSize({ width, height, phone: true });
+								onSize(width, height);
 								setTimeout(() => setRotating(false), 220);
 							}}
 							onError={(reason) => {

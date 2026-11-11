@@ -1,0 +1,173 @@
+[
+  {
+    "name": "mingw-w64-ucrt-x86_64-gstreamer",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gstreamer-1.28.9-1-any.pkg.tar.zst",
+    "sha256": "6bed23fb42240048523179c55f254aab1cab196c39cab013e08d7526673a131a",
+    "license": [
+      "spdx:LGPL-2.1-or-later"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-gstreamer-1.28.9-1.src.tar.zst",
+    "sourceSha256": "d406876e95a88c85a6a8e20bd25bd987a28721a0d0979cc0e58c268c3e9e775a"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-libgcc",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libgcc-16.2.0-6-any.pkg.tar.zst",
+    "sha256": "80b2497f019977dd9528b1abc8621b1328a0115ab1f724047ccbb56bf323f11d",
+    "license": [
+      "spdx:GPL-3.0-or-later WITH GCC-exception-3.1 AND GFDL-1.3-or-later"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-6.src.tar.zst",
+    "sourceSha256": "a901d8afb78438abcff9ed020cd9aa9431db76de1992171c2454c3c07ad289e8"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-libwinpthread",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libwinpthread-14.0.0.r598.ge3d18511f-1-any.pkg.tar.zst",
+    "sha256": "c35d6be83d141c8cfbb61f1637dd4b53aac8f5562d766aa26d0741c40bad4e4d",
+    "license": [
+      "spdx:MIT AND BSD-3-Clause"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-winpthreads-14.0.0.r598.ge3d18511f-1.src.tar.zst",
+    "sourceSha256": "1da3dad4f6916d0c23e8fe76c38ed79946fb32078f94047c0475229b8112a1db"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-libstdc++",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libstdc++-16.2.0-6-any.pkg.tar.zst",
+    "sha256": "33c5e58a85a538cf843a8672991cce591f0231d66da3b66a57629712d64be17f",
+    "license": [
+      "spdx:GPL-3.0-or-later WITH GCC-exception-3.1 AND GFDL-1.3-or-later"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-6.src.tar.zst",
+    "sourceSha256": "a901d8afb78438abcff9ed020cd9aa9431db76de1992171c2454c3c07ad289e8"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-gettext-runtime",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gettext-runtime-1.0-1-any.pkg.tar.zst",
+    "sha256": "ba693dda4ac375af76ce481ff3a6e7481286546cc7dc6d56c7021dae34084157",
+    "license": [
+      "spdx:GPL-3.0-or-later AND LGPL-2.1-or-later"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-gettext-1.0-1.src.tar.zst",
+    "sourceSha256": "cca0d0c8f60353faccc5ad40405240014e4a7ccc8b1c6ca9f4626aef3097d26e"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-libiconv",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libiconv-1.19.1-1-any.pkg.tar.zst",
+    "sha256": "8a45dc317a285a036bddd79e01505d67b79e44ff49fc3f6e7177a5ea98d098cf",
+    "license": [
+      "spdx:LGPL-2.1-or-later",
+      "documentation:spdx:GPL-3.0-or-later"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-libiconv-1.19.1-1.src.tar.zst",
+    "sourceSha256": "ed46bb1b524ad9bd9d843091bf7b18ab23e5cd21fef6de743c8c943bdc11dabe"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-glib2",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-glib2-2.90.1-1-any.pkg.tar.zst",
+    "sha256": "9a7826349279bcca0c935b01880d812be9de9609aef2205be68fd7a6128c1695",
+    "license": [
+      "spdx:LGPL-2.1-or-later"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-glib2-2.90.1-1.src.tar.zst",
+    "sourceSha256": "ac3bc00e4079e6b51dd0a1fb9ccc420fff033b4e9095e4487dbf6cf01312cee6"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-libffi",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libffi-3.8.0-1-any.pkg.tar.zst",
+    "sha256": "99ad12f4ecfa00a889ef9c5c0188592368a5bac109d0c508ce4e04f29ea95a76",
+    "license": [
+      "spdx:MIT"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-libffi-3.8.0-1.src.tar.zst",
+    "sourceSha256": "641ea78ce0333839eab5262656f03fdcfd8496d7388bd7b27e4f0638aeed9adf"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-pcre2",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-pcre2-10.49-2-any.pkg.tar.zst",
+    "sha256": "44ca7a873b71f1e6ce2b7b671d60bc067249009bd6c732733caa822153ebc4f9",
+    "license": [
+      "spdx:BSD-3-Clause"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-pcre2-10.49-2.src.tar.zst",
+    "sourceSha256": "a0834cd8808867aaa3d0065eefcb12a2be09735a6c398c3da9301187e8517ead"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-zlib",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-zlib-1.4-2-any.pkg.tar.zst",
+    "sha256": "172541cf5e2391a402f092104988699b0163129d22be1d6b4b201bfb84af6fcf",
+    "license": [
+      "spdx:Zlib"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-zlib-1.4-2.src.tar.zst",
+    "sourceSha256": "28415621a0f6c16bc20b0ce50cd1ae3632dd9f27bdc5776ab3ec18e8d2f00dcd"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-gst-plugins-base",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gst-plugins-base-1.28.9-1-any.pkg.tar.zst",
+    "sha256": "9418fdedcfd4c10a0ab7d76e8e4feb4cc6eb655743112734af19a06dfb3c7b14",
+    "license": [
+      "spdx:LGPL-2.1-or-later"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-gst-plugins-base-1.28.9-1.src.tar.zst",
+    "sourceSha256": "ec8f2f718adea7b097332a50a4e7b7081933c8929552b347d4c5468342b6257e"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-orc",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-orc-0.4.44-1-any.pkg.tar.zst",
+    "sha256": "f333a8207fbec0178e34d6293e412015c7450e3e73dfa1627279cd922f5d622f",
+    "license": [
+      "custom"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-orc-0.4.44-1.src.tar.zst",
+    "sourceSha256": "06fab88f8411649e216a0834ef347c006436ae153a221a67b1f5cd455bd16278"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-gst-plugins-good",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gst-plugins-good-1.28.9-1-any.pkg.tar.zst",
+    "sha256": "32c5006d8601b921364fdec356643def77366ecc3696f0a9c80ceae171829e37",
+    "license": [
+      "spdx:LGPL-2.1-or-later"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-gst-plugins-good-1.28.9-1.src.tar.zst",
+    "sourceSha256": "8dba1354c286fa0b262b422a0862398b7db36be7f645458f6c47962faa8eb447"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-gst-plugins-bad",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gst-plugins-bad-1.28.9-1-any.pkg.tar.zst",
+    "sha256": "f04c30bdbcadff038d3312dfdd6b4e76708d8f4ab0a52d709b729298822ded3f",
+    "license": [
+      "spdx:LGPL-2.1-or-later"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-gst-plugins-bad-1.28.9-1.src.tar.zst",
+    "sourceSha256": "9d1d6393f754b79af319a8f1b6875d9a3f143f83395d4648f94e466c1c82799e"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-gst-plugins-bad-libs",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gst-plugins-bad-libs-1.28.9-1-any.pkg.tar.zst",
+    "sha256": "e4be89729c41a54b30ab895f93c65fc0c2b54a4dd68effab21a290b9937649cf",
+    "license": [
+      "spdx:LGPL-2.1-or-later"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-gst-plugins-bad-1.28.9-1.src.tar.zst",
+    "sourceSha256": "9d1d6393f754b79af319a8f1b6875d9a3f143f83395d4648f94e466c1c82799e"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-libx264",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libx264-0.165.r3222.b35605a-3-any.pkg.tar.zst",
+    "sha256": "10d3817153fc05832643ebc5da9aec940b4ae2d9dadb6643ac3c282985880434",
+    "license": [
+      "custom"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-x264-0.165.r3222.b35605a-3.src.tar.zst",
+    "sourceSha256": "6a4d3620201074edec84681aeb25ffa1eceaa9451f7347ca1448f532634eed55"
+  },
+  {
+    "name": "mingw-w64-ucrt-x86_64-gst-plugins-ugly",
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gst-plugins-ugly-1.28.9-1-any.pkg.tar.zst",
+    "sha256": "18628d5874a80fab5aed9952be9e06e4fb69d91a7c326e2b19611f2c2a26d49a",
+    "license": [
+      "spdx:LGPL-2.1-or-later"
+    ],
+    "sourceUrl": "https://repo.msys2.org/mingw/sources/mingw-w64-gst-plugins-ugly-1.28.9-1.src.tar.zst",
+    "sourceSha256": "9d4b9ced3c4e56f21418fe95f900c1f3129890e25abf37ef8b7637a003768b2f"
+  }
+]

@@ -5,6 +5,7 @@ export interface Device {
 	fingerprint: string;
 	address: string;
 	platform: string;
+	endpoints?: string[];
 }
 export interface Pairing {
 	id: string;
@@ -41,7 +42,7 @@ export interface Snapshot {
 	protocol: number;
 	device: Device;
 	invite: string;
-	peers: { device: Device; online: boolean; confirmed: boolean }[];
+	peers: { device: Device; online: boolean; confirmed: boolean; autoApproveScreen?: boolean; network?: { allowTailscale: boolean; endpoints: string[] } }[];
 	nearby: Device[];
 	pairings: Pairing[];
 	transfers: Transfer[];

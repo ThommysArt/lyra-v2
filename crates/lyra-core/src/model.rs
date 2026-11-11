@@ -11,6 +11,8 @@ pub struct Device {
     pub fingerprint: String,
     pub address: String,
     pub platform: String,
+    #[serde(default)]
+    pub endpoints: Vec<String>,
 }
 impl Device {
     pub fn binding(&self) -> String {
@@ -23,6 +25,8 @@ pub struct Peer {
     pub device: Device,
     pub paired_at: u64,
     pub confirmed: bool,
+    #[serde(default)]
+    pub auto_approve_screen: bool,
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +74,8 @@ pub struct Journal {
     pub transfers: BTreeMap<String, Transfer>,
     #[serde(default)]
     pub auto_accept: bool,
+    #[serde(default)]
+    pub peer_networks: BTreeMap<String, PeerNetwork>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Event {
@@ -101,4 +107,13 @@ pub struct Notice {
 
 fn file_kind() -> String {
     "file".into()
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerNetwork {
+    #[serde(default)]
+    pub allow_tailscale: bool,
+    #[serde(default)]
+    pub endpoints: Vec<String>,
 }

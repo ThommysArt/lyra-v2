@@ -15,6 +15,26 @@ use tokio::{
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
 };
 
+// Parallel requests may arrive out of order. A later request's byte offset is
+// not a count of bytes transmitted. Count each chunk's unique bytes once.
+pub(crate) fn progress_position(
+    chunks: &mut std::collections::BTreeMap<u64, u64>,
+    committed: u64,
+    size: u64,
+) -> u64 {
+    chunks.retain(|start, length| start.saturating_add(*length) > committed);
+    chunks
+        .iter()
+        .fold(committed, |position, (start, length)| {
+            position.saturating_add(
+                start
+                    .saturating_add(*length)
+                    .saturating_sub((*start).max(committed)),
+            )
+        })
+        .min(size)
+}
+
 pub(crate) fn open_source(path: &Path) -> Result<std::fs::File> {
     #[cfg(unix)]
     if let Some(fd) = path
@@ -216,7 +236,7 @@ impl Engine {
             .as_u64()
             .unwrap_or(4 * 1024 * 1024)
             .min(CHUNK as u64)
-            .max(1) as usize;
+            .clamp(1, 8 * 1024 * 1024) as usize;
         let mut saved_at = std::time::Instant::now();
         // Prepare exactly one chunk ahead while the previous chunk is crossing
         // the network. Reserve capacity before allocating to bound memory.
@@ -263,9 +283,9 @@ impl Engine {
             }
         }
         let mut upload_tasks = Uploads(Vec::new());
-        let window = remote["pipeline"].as_u64().unwrap_or(1).clamp(1, 2) as usize;
+        let window = remote["pipeline"].as_u64().unwrap_or(1).clamp(1, 4) as usize;
         let mut uploads = FuturesOrdered::new();
-        // Both requests belong to one ordered stream. A later chunk waiting for
+        // Requests belong to one ordered stream. A later chunk waiting for
         // its predecessor must observe that predecessor making progress too.
         let upload_progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let mut queued = offset;
@@ -311,8 +331,12 @@ impl Engine {
                                     );
                                     {
                                         let mut progress = engine.progress.lock().unwrap();
-                                        let p = progress.entry(id).or_default();
-                                        *p = (*p).max(next);
+                                        let p = progress
+                                            .entry(id)
+                                            .or_default()
+                                            .entry(base)
+                                            .or_default();
+                                        *p = (*p).max(next - base);
                                     }
                                     Some((Ok::<_, std::io::Error>(bytes), (remaining, next)))
                                 }
@@ -325,17 +349,23 @@ impl Engine {
                             json!({"id":upload_id,"offset":upload_offset,"hash":hash}),
                         );
                         let request = async {
+                            let address = engine.route(&upload_peer).await?;
                             let response = client
-                                .put(format!(
-                                    "{}/chunk/{}/{}",
-                                    upload_peer.address, upload_id, upload_offset
-                                ))
+                                .put(format!("{}/chunk/{}/{}", address, upload_id, upload_offset))
                                 .timeout(std::time::Duration::from_secs(3600))
                                 .header("x-lyra-auth", security::encode(serde_json::to_vec(&auth)?))
                                 .header(reqwest::header::CONTENT_LENGTH, want)
                                 .body(reqwest::Body::wrap_stream(body))
                                 .send()
-                                .await?;
+                                .await;
+                            let response = match response {
+                                Ok(response) => response,
+                                Err(error) => {
+                                    engine.forget_local_route(&upload_peer.id, &address);
+                                    return Err(error.into());
+                                }
+                            };
+                            engine.confirm_local_route(&upload_peer, &address);
                             let status = response.status();
                             let value: Value = response.json().await?;
                             if !status.is_success() {
@@ -500,7 +530,7 @@ impl Engine {
             }
             let mut value = serde_json::to_value(t)?;
             value["maxChunkSize"] = json!(CHUNK);
-            value["pipeline"] = json!(2);
+            value["pipeline"] = json!(4);
             return Ok(value);
         }
         let t = {
@@ -550,7 +580,7 @@ impl Engine {
         {
             let mut value = serde_json::to_value(t)?;
             value["maxChunkSize"] = json!(CHUNK);
-            value["pipeline"] = json!(2);
+            value["pipeline"] = json!(4);
             Ok(value)
         }
     }
@@ -905,6 +935,19 @@ async fn await_upload<T>(
 mod upload_timeout_tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
+    #[test]
+    fn parallel_progress_counts_received_bytes_not_future_offsets() {
+        let mut chunks = [(0, 2), (16, 3)].into_iter().collect();
+        assert_eq!(progress_position(&mut chunks, 0, 32), 5);
+        chunks.insert(0, 16);
+        assert_eq!(progress_position(&mut chunks, 16, 32), 19);
+        assert!(!chunks.contains_key(&0));
+        // A replay updates the same chunk instead of counting it a second time.
+        chunks.insert(16, 3);
+        assert_eq!(progress_position(&mut chunks, 16, 32), 19);
+        chunks.insert(16, 20);
+        assert_eq!(progress_position(&mut chunks, 16, 32), 32);
+    }
     #[tokio::test(start_paused = true)]
     async fn progressing_upload_can_exceed_thirty_seconds() {
         let progress = Arc::new(AtomicU64::new(0));

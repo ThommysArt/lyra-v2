@@ -217,6 +217,7 @@ pub fn client(fp: &str) -> Result<reqwest::Client> {
         .connect_timeout(std::time::Duration::from_secs(4))
         .timeout(std::time::Duration::from_secs(30))
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .build()?)
 }
 pub fn verification(a: &str, b: &str) -> String {

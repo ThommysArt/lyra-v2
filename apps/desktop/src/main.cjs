@@ -32,6 +32,7 @@ let window,
 	pendingFiles = [],
 	lastEvent = 0;
 app.setName("Lyra");
+if (process.platform === "linux") app.setDesktopName("lyra.desktop");
 if (process.platform === "win32") app.setAppUserModelId("app.lyra.share");
 const waiting = new Map();
 const approvedFiles = new Set();
@@ -78,6 +79,34 @@ function enginePath() {
 		? path.join(process.resourcesPath, "engine", executable)
 		: path.resolve(__dirname, "../../../target/debug", executable);
 }
+const windowsGst = app.isPackaged ? path.join(process.resourcesPath, "engine/gstreamer") : path.resolve(__dirname,"../engine/gstreamer");
+const airplay = require("./airplay.cjs").createAirPlay({
+ environment: process.platform === "win32" ? {
+ PATH: path.join(windowsGst,"bin")+path.delimiter+(process.env.PATH||""),
+ GST_PLUGIN_SYSTEM_PATH_1_0: path.join(windowsGst,"lib/gstreamer-1.0"),
+ GST_PLUGIN_SCANNER: path.join(windowsGst,"libexec/gstreamer-1.0/gst-plugin-scanner.exe"),
+ GST_REGISTRY: path.join(app.getPath("userData"),"gstreamer-registry.bin"),
+ } : {},
+ directory: path.join(app.getPath("userData"), "airplay"),
+ executable: app.isPackaged ? path.join(process.resourcesPath,"engine",process.platform === "win32" ? "doubletake.exe" : "doubletake") : path.resolve(__dirname,process.platform === "win32" ? "../engine/doubletake.exe" : "../engine/doubletake"),
+});
+ipcMain.handle("lyra:airplay", async (event, value) => {
+ checkSender(event);
+ return airplay.command(value);
+});
+const airplayReceiver = require("./airplay-receiver.cjs").createReceiver({
+ executable: app.isPackaged?path.join(process.resourcesPath,"engine",process.platform === "win32" ? "lyra-airplay-receiver.exe" : "uxplay"):path.resolve(__dirname,process.platform === "win32" ? "../engine/lyra-airplay-receiver.exe" : "../engine/uxplay"),
+ name:`Lyra ${os.hostname()}`,
+});
+ipcMain.handle("lyra:airplay-receiver",async(event,value)=>{
+ const main=event.sender===window?.webContents;
+ const viewer=[...viewerWindows].some(w=>w.webContents===event.sender&&new URL(w.webContents.getURL()).searchParams.has("airplay"));
+ if(!value||(!main&&!viewer))throw new Error("Invalid window");
+ if(value.cmd==="status")return airplayReceiver.status();
+ if(value.cmd==="stop"){airplayReceiver.stop();return airplayReceiver.status();}
+ if(value.cmd==="start"&&main)return airplayReceiver.start();
+ throw new Error("Invalid receiver command");
+});
 function protectKey() {
 	const dir = app.getPath("userData");
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -218,6 +247,8 @@ async function makeWindow() {
 			action: "allow",
 			overrideBrowserWindowOptions: {
 				frame: false,
+				icon: path.join(__dirname, "../resources/icons/256x256.png"),
+				hasShadow: false,
 				roundedCorners: true,
 				transparent: true,
 				autoHideMenuBar: true,
@@ -244,7 +275,7 @@ async function makeWindow() {
 		child.webContents.on("will-navigate", (event, url) => {
 			if (url !== details.url) event.preventDefault();
 		});
-		child.on("closed", () => viewerWindows.delete(child));
+		child.on("closed", () => {viewerWindows.delete(child);if(new URL(details.url).searchParams.has("airplay"))airplayReceiver.stop();});
 	});
 	window.webContents.on("will-navigate", (event, url) => {
 		if (
@@ -303,7 +334,7 @@ const allowed = new Set([
 	"approvePair",
 	"rejectPair",
 	"unpair",
-	"setAutoAccept",
+	"setAutoAccept", "setPeerNetwork", "setScreenApproval", "checkPeerConnection", "resolveScreenTarget",
 	"send",
 	"resume",
 	"acceptTransfer",
@@ -431,31 +462,32 @@ ipcMain.handle("lyra:window-action", (event, action) => {
 ipcMain.handle("lyra:viewer-size", (event, value) => {
 	const target = chromeSender(event);
 	if (!viewerWindows.has(target)) throw new Error("Viewer only");
-	const { width, height, phone } = value || {};
+	const { width, height, phone, insetX = 18, insetY = 76 } = value || {};
 	if (
 		!Number.isFinite(width) ||
 		!Number.isFinite(height) ||
 		width < 1 ||
 		height < 1 ||
 		width > 16384 ||
-		height > 16384
+		height > 16384 ||
+		![insetX, insetY].every((n) => Number.isFinite(n) && n >= 0 && n <= 512)
 	)
 		return;
 	const { screen } = require("electron");
 	const current = target.getBounds();
 	const area = screen.getDisplayMatching(current).workArea;
 	const ratio = width / height;
-	const margin = phone ? 18 : 0;
-	const top = 58;
 	let h = Math.min(area.height * 0.86, phone ? 860 : 720),
-		w = (h - top - margin) * ratio + margin;
+		w = (h - insetY) * ratio + insetX;
 	if (w > area.width * 0.85) {
 		w = area.width * 0.85;
-		h = (w - margin) / ratio + margin + top;
+		h = (w - insetX) / ratio + insetY;
 	}
 	w = Math.round(Math.max(280, w));
 	h = Math.round(Math.max(260, h));
-	target.setAspectRatio(phone ? w / h : 0);
+	// The renderer fits the video during free resizing; a fixed outer-window
+	// ratio would stretch streams when the fixed-height controls are included.
+	target.setAspectRatio(0);
 	target.setBounds(
 		{
 			x: Math.max(
@@ -559,6 +591,7 @@ app
 	});
 app.on("before-quit", () => {
 	quit = true;
+ airplay.stop();airplayReceiver.stop();
 	engine?.stdin.end();
 });
 app.on("window-all-closed", () => {});

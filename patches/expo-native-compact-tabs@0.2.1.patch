@@ -10,10 +10,25 @@ index 7214f9a513cf0ee5c502c8ae03f7598c0c45f540..bb822f225b3dba40231a979081d2ed0e
    implementation 'androidx.dynamicanimation:dynamicanimation:1.1.0'
  }
 diff --git a/android/src/main/java/expo/modules/nativecompacttabs/ExpoNativeCompactTabsView.kt b/android/src/main/java/expo/modules/nativecompacttabs/ExpoNativeCompactTabsView.kt
-index 3b373349a86ada5b14dbf001d81c9043fa10c684..2772492aeeab2a3d9ffcb8a311748b7b8048e551 100644
+index 3b373349a86ada5b14dbf001d81c9043fa10c684..82e2ebbd7da3a55c039bc8ee7b8e6efe5bace283 100644
 --- a/android/src/main/java/expo/modules/nativecompacttabs/ExpoNativeCompactTabsView.kt
 +++ b/android/src/main/java/expo/modules/nativecompacttabs/ExpoNativeCompactTabsView.kt
-@@ -844,7 +844,7 @@ class ExpoNativeCompactTabsView(
+@@ -576,7 +576,7 @@ class ExpoNativeCompactTabsView(
+     }
+     val opticalInset = dp(if (isCompact) 21f else 18f)
+     val resolvedWidth = max(targetWidth - min(opticalInset, targetWidth / 2f) * 2f, 0f)
+-    val resolvedHeight = dp(if (isCompact) 44f else 58f)
++    val resolvedHeight = dp(if (isCompact) 48f else 64f)
+     @Suppress("DEPRECATION")
+     val navigationBottom = rootWindowInsets?.stableInsetBottom?.toFloat() ?: 0f
+     val compactLift = if (isCompact) dp(6f) else 0f
+@@ -839,17 +839,17 @@ class ExpoNativeCompactTabsView(
+ 
+       iconView.scaleType = ImageView.ScaleType.CENTER_INSIDE
+       iconView.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+-      addView(iconView, LayoutParams(dp(28f).roundToInt(), dp(28f).roundToInt()))
++      addView(iconView, LayoutParams(dp(24f).roundToInt(), dp(24f).roundToInt()))
+ 
        labelView.includeFontPadding = false
        labelView.gravity = android.view.Gravity.CENTER
        labelView.textSize = 12f
@@ -22,3 +37,9 @@ index 3b373349a86ada5b14dbf001d81c9043fa10c684..2772492aeeab2a3d9ffcb8a311748b7b
        labelView.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
        addView(
          labelView,
+         LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+-          topMargin = dp(2f).roundToInt()
++          topMargin = dp(4f).roundToInt()
+         }
+       )
+     }

@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "channel": "dev",
+  "version": "0.0.8",
+  "androidVersionCode": 9,
+  "label": "dev0.0.8",
+  "createdAt": "2026-11-10T10:08:07.610Z",
+  "artifacts": [
+    {
+      "name": "Lyra-dev0.0.8-android-universal.apk",
+      "platform": "android",
+      "architecture": "universal",
+      "bytes": 170342191,
+      "sha256": "398102ca8eddc7f98e139258f1c617e7728d7b7fc7009b22400674b5d0ead828",
+      "sourceRevision": "f73f31b063ab1eb3bc4c2602f60ba1170aef94bc",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-10T19:42:03.417Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.8-linux-x64.AppImage",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 145482419,
+      "sha256": "f893cd88ccab6fcc2094b4e7e42791a824733f6cfab6a620dadefcebc2f93bab",
+      "sourceRevision": "deffdc6331972177a9af68f6423fc9d074a8ebaf",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-10T10:33:08.013Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.8-linux-x64.deb",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 143005792,
+      "sha256": "a441ffa5f28288bd02c87f51a4e7824141aa02f2a525537ef84d4a0b3cb4d9e9",
+      "sourceRevision": "deffdc6331972177a9af68f6423fc9d074a8ebaf",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-10T10:33:06.904Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.8-linux-x64.tar.gz",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 146802696,
+      "sha256": "4937e0941a01c09f3f012c239e2d39e5340b8b4dd559149ad5dfb70aea6607a8",
+      "sourceRevision": "deffdc6331972177a9af68f6423fc9d074a8ebaf",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-10T10:33:07.443Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.8-windows-x64-setup.exe",
+      "platform": "windows",
+      "architecture": "x64",
+      "bytes": 118494559,
+      "sha256": "f4972bd032a299d874385c776746a23a6156429c86a32bb50670f4259f35080b",
+      "sourceRevision": "deffdc6331972177a9af68f6423fc9d074a8ebaf",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-10T11:31:41.140Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    }
+  ]
+}

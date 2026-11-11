@@ -13,7 +13,12 @@ import { randomBytes, createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { performance } from "node:perf_hooks";
 import { once } from "node:events";
-import { EngineProcess, pair, until } from "./engine-process.mjs";
+import {
+	EngineProcess,
+	pair,
+	until,
+	settlePeerEndpoints,
+} from "./engine-process.mjs";
 
 import { shapedLink } from "./shaped-link.mjs";
 const links = [];
@@ -89,6 +94,7 @@ try {
 	report.startupMs = performance.now() - start;
 	const pairingStart = performance.now();
 	await pair(devices[0], devices[1]);
+	if (rttMs) await settlePeerEndpoints(devices[0], devices[1]);
 	if (rttMs) {
 		for (const [local, remote] of [
 			[devices[0], devices[1]],
@@ -133,6 +139,8 @@ try {
 			[devices[0], devices[1]],
 			[devices[1], devices[0]],
 		]) {
+			const linkIndex = sender === devices[0] ? 0 : 1;
+			const forwardedBefore = links[linkIndex]?.bytes[0] || 0;
 			const before = performance.now();
 			const sent = await sender.command({
 				action: "send",
@@ -154,6 +162,10 @@ try {
 			if (local.state !== "complete")
 				throw new Error(local.error || local.state);
 			const transferMs = performance.now() - before;
+			if (rttMs && links[linkIndex].bytes[0] - forwardedBefore < mib * 1048576)
+				throw new Error(
+					"Transfer bypassed the shaped link through a recovered endpoint; benchmark result is invalid",
+				);
 			const remote = (
 				await receiver.command({ action: "snapshot" })
 			).transfers.find((t) => t.id === sent.id);

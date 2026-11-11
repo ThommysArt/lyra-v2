@@ -1,0 +1,21 @@
+diff --git a/uxplay.cpp b/uxplay.cpp
+--- a/uxplay.cpp
++++ b/uxplay.cpp
+@@ -2627,6 +2627,8 @@ extern "C" void video_reset(void *cls, reset_type_t type) {
+         LOGD("video_reset: type = RTP_to_HLS_Shutdown");
+         preserve_connections = true;
+     case RESET_TYPE_RTP_SHUTDOWN:
++        fputs("LYRA_AIRPLAY_SESSION_ENDED\n", stdout);
++        fflush(stdout);
+         LOGD("video_reset: type = RTP_Shutdown");      
+         if (use_video) {
+             video_renderer_stop();
+@@ -2724,6 +2726,8 @@ extern "C" void conn_destroy (void *cls) {
+     open_connections--;
+     LOGD("Open connections: %i", open_connections);
+     if (open_connections == 0) {
++        fputs("LYRA_AIRPLAY_SESSION_ENDED\n", stdout);
++        fflush(stdout);
+         remote_clock_offset = 0;
+         if (use_audio) {
+             audio_renderer_stop();

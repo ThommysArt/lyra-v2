@@ -1,3 +1,5 @@
+import {AirPlayViewer} from "./components/AirPlayViewer";
+import {AirPlay, type AirPlayRequest} from "./components/AirPlay";
 import {Button as ShadcnButton} from "./components/ui/button";
 import {Select,SelectTrigger,SelectValue,SelectContent,SelectItem} from "./components/ui/select";
 import {Dialog,DialogContent,DialogHeader,DialogTitle} from "./components/ui/dialog";
@@ -23,7 +25,7 @@ import {
 	type Stream,
 } from "@lyra-v2/protocol/screen";
 import { Chrome } from "./components/Chrome";
-import { PairingQr } from "./components/PairingQr";
+import { PairDeviceDialog } from "./components/PairDeviceDialog";
 import { Viewer } from "./components/Viewer";
 import logo from "../../../assets/brand/lyra.svg";
 import "./style.css";
@@ -31,6 +33,8 @@ type SelectedContent={path:string;name:string;size:number;kind:string};
 declare global {
 	interface Window {
 		lyra: {
+   airplay: (value:AirPlayRequest)=>Promise<any>;
+   airplayReceiver:(value:{cmd:string})=>Promise<any>;
 			command: (cmd: Command) => Promise<any>;
 			chooseFiles: () => Promise<string[]>;
    pickContent: (kind:string)=>Promise<SelectedContent[]>;
@@ -53,6 +57,8 @@ declare global {
 				width: number;
 				height: number;
 				phone: boolean;
+				insetX?: number;
+				insetY?: number;
 			}) => Promise<void>;
 		};
 		lyraViewer?: {
@@ -100,8 +106,6 @@ function App() {
 	const [screen, setScreen] = useState<ScreenState>({ status: "idle" });
 	const [tab, setTab] = useState("devices");
 	const [pairing, setPairing] = useState(false);
-	const [invite, setInvite] = useState("");
-	const [advanced, setAdvanced] = useState(false);
 	const [login, setLogin] = useState(false);
 	const [releaseLabel, setReleaseLabel] = useState("");
 	useEffect(() => {
@@ -133,6 +137,7 @@ function App() {
 						.platform === "android",
 			},
 			id: () => crypto.randomUUID(),
+            autoApprove: id => snapshotRef.current?.peers.some(p=>p.confirmed&&p.device.id===id&&p.autoApproveScreen===true)===true,
 			makePeer: () =>
 				new RTCPeerConnection({ iceServers: [] }) as unknown as Peer,
 			capture: async () => {
@@ -161,7 +166,7 @@ function App() {
 			try {
 				const s: Snapshot = await command({ action: "snapshot" });
 				if (!live) return;
-				setSnapshot(s);
+				snapshotRef.current=s;setSnapshot(s);
 				if (s.events.length && s.events.at(-1)!.seq < last) last = 0;
 				for (const event of s.events.filter((e) => e.seq > last)) {
 					last = event.seq;
@@ -384,14 +389,14 @@ function App() {
 				)}
 				{tab === "devices" && (
 					<>
-						<h2 className="section-label">Paired devices</h2>
+						<h2 className="section-label">Paired devices</h2><p className="settings-note">Your endpoints: {[snapshot?.device.address, ...(snapshot?.device.endpoints ?? [])].filter((a, i, all) => a && all.indexOf(a) === i).join(", ")}</p>
 						{!peers.length ? (
 							<div className="empty">
 								<Icon name="devices" />
 								<h2>Connect your first device</h2>
-								<p>Scan this computer’s code with Lyra on your phone.</p>
+								<p>Request access to a nearby computer or exchange pairing links.</p>
 								<UiButton variant="outline" onClick={() => setPairing(true)}>
-									Show pairing code <Icon name="arrow" />
+									Connect a device <Icon name="arrow" />
 								</UiButton>
 							</div>
 						) : (
@@ -442,6 +447,7 @@ function App() {
 							</div>
 						)}
 						{composer}
+      <AirPlay />
 						{(snapshot?.nearby ?? []).filter(
 							(d) => !peers.some((p) => p.device.id === d.id),
 						).length > 0 && (
@@ -452,7 +458,7 @@ function App() {
 									.map((d) => (
 										<div className="setting-row" key={d.id}>
 											<span>{d.name}</span>
-											<UiButton variant="outline" onClick={() => connect(d)}>Pair</UiButton>
+											<UiButton variant="outline" disabled={busy} onClick={() => connect(d)}>Request access</UiButton>
 										</div>
 									))}
 							</>
@@ -462,6 +468,7 @@ function App() {
 				{tab === "transfers" && (
 					<div className="transfer-list">
 						{composer}
+      <AirPlay />
 						{!snapshot?.transfers.length && (
 							<div className="empty">
 								<Icon name="transfers" />
@@ -557,10 +564,10 @@ function App() {
 							Closing this window keeps transfers
 							available.
 						</p>
-						<h2 className="section-label">Paired devices</h2>
+						<h2 className="section-label">Paired devices</h2><p className="settings-note">Your endpoints: {[snapshot?.device.address, ...(snapshot?.device.endpoints ?? [])].filter((a, i, all) => a && all.indexOf(a) === i).join(", ")}</p>
 						{peers.map((p) => (
 							<div className="setting-row" key={p.device.id}>
-								<span>{p.device.name}</span>
+								<div style={{flex: 1}}><span>{p.device.name}</span><label className="setting-row"><span>Automatically approve screen sharing</span><Switch aria-label={`Automatically approve screen sharing for ${p.device.name}`} checked={p.autoApproveScreen===true} onCheckedChange={enabled=>run(()=>command({action:"setScreenApproval",peerId:p.device.id,enabled}))}/></label><PeerNetworkSettings peer={p} save={(value) => run(async () => { await media.current?.peerRevoked(p.device.id); await command(value); })} /></div>
 								<UiButton
 									className="danger-text"
 									onClick={() => {
@@ -574,79 +581,25 @@ function App() {
 								</UiButton>
 							</div>
 						))}
-						<UiButton
-							className="disclosure"
-							onClick={() => setAdvanced(!advanced)}
-						>
-							Advanced pairing {advanced ? "−" : "+"}
-						</UiButton>
-						{advanced && (
-							<>
-								<div className="setting-row">
-									<span>Pairing link</span>
-									<UiButton
-										onClick={() =>
-											run(() =>
-												navigator.clipboard.writeText(snapshot?.invite || ""),
-											)
-										}
-									>
-										Copy link
-									</UiButton>
-								</div>
-								<div className="manual-pair">
-									<Input
-										aria-label="Pairing link"
-										placeholder="lyra://pair/…"
-										value={invite}
-										onChange={(e) => setInvite(e.target.value)}
-									/>
-									<UiButton
-										disabled={!invite}
-										onClick={() =>
-											run(async () => {
-												await command({ action: "pair", invite });
-												setInvite("");
-											})
-										}
-									>
-										Connect
-									</UiButton>
-								</div>
-							</>
-						)}
+						<UiButton onClick={() => setPairing(true)}>Add device</UiButton>
 					</div>
 				)}
 			</main>
-			{pairing && (
-				<div className="modal-backdrop" onClick={() => setPairing(false)}>
-					<section
-						className="pair-modal"
-						role="dialog"
-						aria-label="Pair a device"
-						onClick={(e) => e.stopPropagation()}
-					>
-						<UiButton
-							className="modal-close"
-							aria-label="Close pairing"
-							onClick={() => setPairing(false)}
-						>
-							×
-						</UiButton>
-						<h2>Scan to connect</h2>
-						<p>Open Lyra on your phone and tap Scan.</p>
-						{snapshot?.invite && <PairingQr value={snapshot.invite} />}
-						<span className="qr-caption">{snapshot?.device.name}</span>
-						<p className="fine">
-							Compare the code on both devices before approving.
-						</p>
-					</section>
-				</div>
-			)}
+            <PairDeviceDialog open={pairing} onOpenChange={setPairing} snapshot={snapshot} command={command} />
 		</div>
 	);
 }
 document.documentElement.dataset.viewer=String(new URLSearchParams(location.search).has("viewer"));
 createRoot(document.getElementById("root")!).render(
-	new URLSearchParams(location.search).has("viewer") ? <Viewer /> : <App />,
+	new URLSearchParams(location.search).has("airplay") ? <AirPlayViewer/> : new URLSearchParams(location.search).has("viewer") ? <Viewer /> : <App />,
 );
+
+function PeerNetworkSettings({peer, save}: {peer: Snapshot["peers"][number]; save: (value: Command) => void}) {
+ const [address, setAddress] = useState(peer.network?.endpoints.join(", ") ?? "");
+ const update = (allowTailscale: boolean) => save({action: "setPeerNetwork", peerId: peer.device.id, allowTailscale, endpoints: address.split(",").map(a => a.trim()).filter(Boolean)});
+ return <div style={{display: "grid", gap: 6, marginTop: 6}}>
+  <label className="setting-row"><span>{peer.network?.allowTailscale ? "Local first, Tailscale fallback" : "Local only (default)"}</span><Switch aria-label={`Allow Tailscale for ${peer.device.name}`} checked={peer.network?.allowTailscale ?? false} onCheckedChange={update} /></label>
+  <div style={{display: "flex", gap: 6}}><Input aria-label={`Alternate endpoints for ${peer.device.name}`} placeholder="https://100.x.x.x:port" value={address} onChange={e => setAddress(e.target.value)} /><UiButton variant="outline" onClick={() => update(peer.network?.allowTailscale ?? false)}>Save addresses</UiButton></div>
+  <p className="settings-note">Use HTTPS IP addresses from the other device's Settings, separated by commas. Enable Tailscale on both paired devices. Screen video also needs a working media route.</p>
+ </div>;
+}

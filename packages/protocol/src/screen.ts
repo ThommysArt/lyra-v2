@@ -94,6 +94,7 @@ export class ScreenController {
 	constructor(
 		private options: {
 			id: () => string;
+            autoApprove?: (peerId: string) => boolean;
 			makePeer: () => Peer;
 			capture: () => Promise<Stream>;
 			prepareVideoSender?: (pc: Peer) => void;
@@ -355,6 +356,7 @@ export class ScreenController {
 				this.update("incoming", {
 					request: s.mode === "send" ? "view" : "share",
 				});
+                if (this.options.autoApprove?.(peerId)) await this.accept();
 				return;
 			}
 			if (!s || s.id !== message.sessionId || s.peerId !== peerId) return;
