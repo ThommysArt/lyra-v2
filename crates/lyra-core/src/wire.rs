@@ -275,7 +275,7 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
             {
                 let mut value = serde_json::to_value(t)?;
                 value["maxChunkSize"] = json!(CHUNK);
-                value["pipeline"] = json!(2);
+                value["pipeline"] = json!(4);
                 Ok(value)
             }
         }
@@ -347,10 +347,13 @@ async fn chunk(
                     .lock()
                     .unwrap()
                     .insert(id.clone(), tokio::time::Instant::now());
-                let position = offset + body.len() as u64;
                 let mut progress = e.progress.lock().unwrap();
-                let p = progress.entry(id.clone()).or_default();
-                *p = (*p).max(position);
+                let p = progress
+                    .entry(id.clone())
+                    .or_default()
+                    .entry(offset)
+                    .or_default();
+                *p = (*p).max(body.len() as u64);
             }
 
             let read_ms = read_started.elapsed().as_secs_f64() * 1000.0;

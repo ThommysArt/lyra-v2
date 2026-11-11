@@ -15,6 +15,7 @@ type State = {
 export function AirPlay() {
 	const { s, colors } = useTheme();
 	const [open, setOpen] = useState(false);
+	const [manual, setManual] = useState(false);
 	const [state, setState] = useState<State>({ state: "idle" });
 	const [ip, setIp] = useState("");
 	const [port, setPort] = useState("7000");
@@ -30,6 +31,8 @@ export function AirPlay() {
 				if (!permission.granted)
 					throw new Error("Allow local network access to use AirPlay");
 			}
+			if (value.cmd === "discover")
+				await Native.airplayAsync(JSON.stringify({ cmd: "stop-discovery" }));
 			const result = await Native.airplayAsync(JSON.stringify(value));
 			if (result) setState(JSON.parse(result));
 			if (value.cmd === "connect") setOpen(false);
@@ -167,61 +170,75 @@ export function AirPlay() {
 								<Pressable
 									key={`${r.ip}:${r.port}`}
 									accessibilityRole="button"
-									onPress={() => {
-										setIp(r.ip);
-										setPort(String(r.port));
-									}}
+									accessibilityLabel={`Share screen to ${r.name}`}
+									disabled={busy}
+									onPress={() =>
+										void call({ cmd: "connect", ip: r.ip, port: r.port })
+									}
 									style={{ paddingVertical: 10 }}
 								>
-									<Text style={s.body}>
-										{r.name}
-										{r.ip === ip ? " · Selected" : ""}
-									</Text>
-									<Text style={s.small}>
-										{r.ip}:{r.port}
-									</Text>
+									<Text style={s.body}>{r.name}</Text>
+									<Text style={s.small}>Tap to share your screen</Text>
 								</Pressable>
 							))}
 							{!state.receivers?.length && (
 								<Text style={s.small}>
-									Looking for receivers. Enable AirPlay on your TV or Receive
-									AirPlay on your laptop. You can also enter an IP address.
+									Looking for AirPlay receivers on this Wi-Fi. Enable AirPlay on
+									your TV or Receive AirPlay on your laptop. Devices will appear
+									here by name.
 								</Text>
 							)}
-							<TextInput
-								accessibilityLabel="AirPlay receiver IP address"
-								placeholder="Receiver IP address"
-								placeholderTextColor={colors.secondary}
-								autoCapitalize="none"
-								autoCorrect={false}
-								value={ip}
-								onChangeText={setIp}
-								style={[
-									s.body,
-									{ padding: 10, fontFamily: "DMSans_400Regular" },
-								]}
-							/>
-							<TextInput
-								accessibilityLabel="AirPlay receiver port"
-								placeholder="7000"
-								placeholderTextColor={colors.secondary}
-								keyboardType="number-pad"
-								value={port}
-								onChangeText={setPort}
-								style={[
-									s.body,
-									{ padding: 10, fontFamily: "DMSans_400Regular" },
-								]}
+							<Button
+								title="Search again"
+								disabled={busy}
+								onPress={() => void call({ cmd: "discover" })}
 							/>
 							<Button
-								title="Share screen"
-								primary
-								disabled={busy || !ip}
-								onPress={() =>
-									void call({ cmd: "connect", ip, port: Number(port) })
+								title={
+									manual ? "Hide advanced connection" : "Advanced connection"
 								}
+								onPress={() => setManual(!manual)}
 							/>
-							{!!error && <Text style={s.small}>{error}</Text>}
+							{manual && (
+								<>
+									<TextInput
+										accessibilityLabel="AirPlay receiver IP address"
+										placeholder="Receiver IP address"
+										placeholderTextColor={colors.secondary}
+										autoCapitalize="none"
+										autoCorrect={false}
+										value={ip}
+										onChangeText={setIp}
+										style={[
+											s.body,
+											{ padding: 10, fontFamily: "DMSans_400Regular" },
+										]}
+									/>
+									<TextInput
+										accessibilityLabel="AirPlay receiver port"
+										placeholder="7000"
+										placeholderTextColor={colors.secondary}
+										keyboardType="number-pad"
+										value={port}
+										onChangeText={setPort}
+										style={[
+											s.body,
+											{ padding: 10, fontFamily: "DMSans_400Regular" },
+										]}
+									/>
+									<Button
+										title="Share screen"
+										primary
+										disabled={busy || !ip}
+										onPress={() =>
+											void call({ cmd: "connect", ip, port: Number(port) })
+										}
+									/>
+								</>
+							)}
+							{!!(error || state.error) && (
+								<Text style={s.small}>{error || state.error}</Text>
+							)}
 							<Button title="Close" onPress={() => setOpen(false)} />
 						</BottomSheetScrollView>
 					</BottomSheet>

@@ -1,7 +1,14 @@
 // Run against the real installed desktop after building/installing the current release.
 // The temporary session file is private and deleted when this test closes.
 import { _electron as electron, expect } from "@playwright/test";
-import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
+import {
+	readFile,
+	writeFile,
+	mkdir,
+	rm,
+	readlink,
+	stat,
+} from "node:fs/promises";
 import { homedir, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -14,9 +21,20 @@ try {
 		`/proc/${report.pid}/environ`,
 		"utf8",
 	);
-	if (!processEnvironment.split("\0").includes(`APPIMAGE=${report.executable}`))
+	const executable = await readlink(`/proc/${report.pid}/exe`);
+	const args = (await readFile(`/proc/${report.pid}/cmdline`, "utf8")).split(
+		"\0",
+	);
+	if (
+		(await stat(`/proc/${report.pid}`)).uid !== process.getuid() ||
+		!/^\/tmp\/\.mount_lyra[^/]+\/lyra$/i.test(executable) ||
+		args.some((arg) => arg.includes("--type=")) ||
+		processEnvironment
+			.split("\0")
+			.some((value) => value.startsWith("LYRA_TEST_DATA_DIR="))
+	)
 		throw new Error(
-			"Recorded process is not the installed Lyra AppImage; run pnpm install:desktop first",
+			"Recorded process is not the normal installed Lyra app; run pnpm install:desktop first",
 		);
 	process.kill(report.pid, "SIGTERM");
 } catch (e) {

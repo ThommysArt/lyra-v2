@@ -1,13 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import {
-	Select,
-	SelectTrigger,
-	SelectValue,
-	SelectContent,
-	SelectItem,
-} from "./ui/select";
 
 type Receiver = { name: string; ip: string; port: number; model: string };
 type Stream = {
@@ -47,6 +40,7 @@ export function AirPlay() {
 			mounted = false;
 		};
 	}, []);
+
 	const pending = status.streams?.find((s) => s.state === "pin_required");
 	async function run(value: AirPlayRequest) {
 		setBusy(true);
@@ -87,10 +81,28 @@ export function AirPlay() {
 		<section className="send-area" aria-label="AirPlay screen sharing">
 			<div className="selection-composer">
 				<h2>Share screen with AirPlay</h2>
-                <Button variant="outline" size="sm" onClick={async()=>{
-                 try{await window.lyra.airplayReceiver({cmd:"start"});const url=new URL(location.href);url.searchParams.set("viewer","1");url.searchParams.set("airplay","1");const child=window.open(url.toString(),"lyra-airplay","width=440,height=760");if(!child)throw new Error("Could not open the AirPlay viewer");}
-                 catch(e){setError(e instanceof Error?e.message:String(e));}
-                }}>Receive AirPlay in viewer</Button>
+				<Button
+					variant="outline"
+					size="sm"
+					onClick={async () => {
+						try {
+							await window.lyra.airplayReceiver({ cmd: "start" });
+							const url = new URL(location.href);
+							url.searchParams.set("viewer", "1");
+							url.searchParams.set("airplay", "1");
+							const child = window.open(
+								url.toString(),
+								"lyra-airplay",
+								"width=440,height=760",
+							);
+							if (!child) throw new Error("Could not open the AirPlay viewer");
+						} catch (e) {
+							setError(e instanceof Error ? e.message : String(e));
+						}
+					}}
+				>
+					Receive AirPlay in viewer
+				</Button>
 				<p>
 					Mirror this computer to a TV on the same network. Video only. Linux
 					desktop.
@@ -106,62 +118,59 @@ export function AirPlay() {
 					</Button>
 					{!devices.length && enabled && (
 						<small>
-							No TVs found yet. Check AirPlay is enabled, or enter the TV IP
-							below.
+							Looking for AirPlay receivers on this Wi-Fi. Enable AirPlay on
+							your TV; it will appear here by name.
 						</small>
 					)}
-					{!!devices.length && (
-						<Select
-							value={devices.some((d) => d.ip === target) ? target : null}
-							onValueChange={(value) => {
-								const d = devices.find((d) => d.ip === value);
-								if (d) {
-									setTarget(d.ip);
-									setPort(String(d.port));
-								}
-							}}
+					{devices.map((device) => (
+						<Button
+							key={`${device.ip}:${device.port}`}
+							variant="outline"
+							disabled={busy || !!status.streams?.length}
+							aria-label={`Share screen to ${device.name}`}
+							onClick={() =>
+								void run({
+									cmd: "connect",
+									target: device.ip,
+									port: device.port,
+								})
+							}
 						>
-							<SelectTrigger size="sm" aria-label="AirPlay receiver">
-								<SelectValue placeholder="Choose a TV">
-									{devices.find((d) => d.ip === target)?.name}
-								</SelectValue>
-							</SelectTrigger>
-							<SelectContent>
-								{devices.map((d) => (
-									<SelectItem key={`${d.ip}:${d.port}`} value={d.ip}>
-										{d.name}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-					)}
+							{device.name}
+							{device.model ? ` · ${device.model}` : ""}
+						</Button>
+					))}
 				</div>
-				<div className="actions">
-					<Input
-						aria-label="TV IP address"
-						placeholder="TV IP address"
-						value={target}
-						onChange={(e) => setTarget(e.target.value)}
-					/>
-					<Input
-						aria-label="AirPlay port"
-						type="number"
-						min={1}
-						max={65535}
-						value={port}
-						onChange={(e) => setPort(e.target.value)}
-						style={{ width: 100 }}
-					/>
-					<Button
-						size="sm"
-						disabled={busy || !target || !!status.streams?.length}
-						onClick={() =>
-							void run({ cmd: "connect", target, port: Number(port) })
-						}
-					>
-						Share screen
-					</Button>
-				</div>
+				<details>
+					<summary>Advanced connection</summary>
+					<div className="actions">
+						<Input
+							aria-label="TV IP address"
+							placeholder="TV IP address"
+							value={target}
+							onChange={(e) => setTarget(e.target.value)}
+						/>
+						<Input
+							aria-label="AirPlay port"
+							type="number"
+							min={1}
+							max={65535}
+							value={port}
+							onChange={(e) => setPort(e.target.value)}
+							style={{ width: 100 }}
+						/>
+						<Button
+							size="sm"
+							disabled={busy || !target || !!status.streams?.length}
+							onClick={() =>
+								void run({ cmd: "connect", target, port: Number(port) })
+							}
+						>
+							Share screen
+						</Button>
+					</div>
+				</details>
+
 				{status.streams?.map((stream) => (
 					<div className="selection-row" key={stream.device_ip}>
 						<span>

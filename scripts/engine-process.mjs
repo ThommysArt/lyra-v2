@@ -7,7 +7,7 @@ export class EngineProcess {
 		root,
 		downloads,
 		name = "Test peer",
- platform = "test",
+		platform = "test",
 		port = 0,
 		host = "127.0.0.1",
 		masterKey = randomBytes(32).toString("base64"),
@@ -89,6 +89,33 @@ export async function until(
 		await new Promise((resolve) => setTimeout(resolve, interval));
 	}
 	throw new Error("Timed out waiting for condition");
+}
+
+// Wait for the first signed heartbeat before shaping routes. Otherwise that
+// heartbeat can add a real interface as a new recovery candidate mid-test.
+export async function settlePeerEndpoints(a, b) {
+	await until(
+		async () => {
+			const [left, right] = await Promise.all([
+				a.command({ action: "snapshot" }),
+				b.command({ action: "snapshot" }),
+			]);
+			return (
+				left.peers.some(
+					(peer) =>
+						peer.device.id === b.initial.device.id &&
+						peer.device.endpoints?.includes(b.initial.device.address),
+				) &&
+				right.peers.some(
+					(peer) =>
+						peer.device.id === a.initial.device.id &&
+						peer.device.endpoints?.includes(a.initial.device.address),
+				)
+			);
+		},
+		(value) => value,
+		{ timeout: 15000, interval: 100 },
+	);
 }
 export async function pair(a, b) {
 	const remote = await b.ready;

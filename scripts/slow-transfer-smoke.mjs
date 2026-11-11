@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import { EngineProcess, pair, until } from "./engine-process.mjs";
+import {
+	EngineProcess,
+	pair,
+	until,
+	settlePeerEndpoints,
+} from "./engine-process.mjs";
 import { shapedLink } from "./shaped-link.mjs";
 const root = await mkdtemp(join(tmpdir(), "lyra-slow-"));
 const binary = resolve(
@@ -23,6 +28,7 @@ const a = make("sender"),
 let link;
 try {
 	await pair(a, b);
+	await settlePeerEndpoints(a, b);
 	await b.command({ action: "setAutoAccept", enabled: true });
 	link = await shapedLink(b.initial.device.address, {
 		rttMs: 20,
@@ -55,6 +61,7 @@ try {
 	assert.equal(sent.state, "complete", sent.error);
 	const elapsedMs = performance.now() - start;
 	assert(elapsedMs > 30000, "Test must cross the old total timeout");
+	assert(link.bytes[0] >= bytes.length, "Slow upload bypassed the shaped link");
 	const received = (await b.command({ action: "snapshot" })).transfers.find(
 		(t) => t.id === id,
 	);

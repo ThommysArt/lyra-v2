@@ -26,7 +26,7 @@ use std::{
 pub const CHUNK: usize = 16 * 1024 * 1024;
 pub struct Engine {
     pub qr_token: String,
-    pub progress: Mutex<BTreeMap<String, u64>>,
+    pub progress: Mutex<BTreeMap<String, BTreeMap<u64, u64>>>,
     pub config: Config,
     pub device: Device,
     pub address: Mutex<String>,
@@ -39,6 +39,7 @@ pub struct Engine {
     pub sequence: AtomicU64,
     pub replay: Mutex<BTreeMap<String, u64>>,
     pub clients: Mutex<BTreeMap<String, reqwest::Client>>,
+    pub local_routes: Mutex<BTreeMap<String, routing::LocalRoute>>,
     pub receive_activity: Mutex<BTreeMap<String, tokio::time::Instant>>,
     pub transfer_started: Mutex<BTreeMap<String, (u64, std::time::Instant)>>,
     pub transfer_rates: Mutex<BTreeMap<String, (u64, std::time::Instant, f64)>>,
@@ -132,6 +133,7 @@ impl Engine {
             sequence: AtomicU64::new(0),
             replay: Mutex::new(BTreeMap::new()),
             clients: Mutex::new(BTreeMap::new()),
+            local_routes: Mutex::new(BTreeMap::new()),
             transfer_rates: Mutex::new(BTreeMap::new()),
             receive_activity: Mutex::new(BTreeMap::new()),
             transfer_started: Mutex::new(BTreeMap::new()),
@@ -247,8 +249,8 @@ impl Engine {
                         .progress
                         .lock()
                         .unwrap()
-                        .get(&t.id)
-                        .copied()
+                        .get_mut(&t.id)
+                        .map(|chunks| transfer::progress_position(chunks, t.offset, t.size))
                         .unwrap_or(t.offset)
                         .max(t.offset);
                     let current = position.saturating_sub(sample.0) as f64 / elapsed;
@@ -295,6 +297,7 @@ impl Engine {
             .unwrap_or_else(|| self.config.downloads.clone())
     }
     pub fn revoke(&self, id: &str, remote: bool) {
+        self.local_routes.lock().unwrap().remove(id);
         let mut j = self.journal.lock().unwrap();
         let existed = j.peers.remove(id).is_some();
         j.peer_sessions.remove(id);
@@ -428,7 +431,17 @@ impl Engine {
             }))
             .json(&signed)
             .send()
-            .await?;
+            .await;
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                if action != "ping" {
+                    self.forget_local_route(&d.id, &address);
+                }
+                return Err(error.into());
+            }
+        };
+        self.confirm_local_route(d, &address);
         let status = response.status();
         let body: Value = response.json().await?;
         if !status.is_success() {
@@ -557,6 +570,7 @@ impl Engine {
                     },
                 );
                 self.online.lock().unwrap().remove(id);
+                self.local_routes.lock().unwrap().remove(id);
                 self.screen_relays
                     .lock()
                     .unwrap()
@@ -589,6 +603,7 @@ impl Engine {
                 let id = cmd["peerId"].as_str().context("Missing device")?;
                 let address = cmd["address"].as_str().context("Missing address")?;
                 wire::validate_address(address)?;
+                self.local_routes.lock().unwrap().remove(id);
                 {
                     let mut j = self.journal.lock().unwrap();
                     let known =

@@ -1,8 +1,10 @@
 # AirPlay sending and laptop reception in Lyra
 
-Lyra's Linux desktop can now start an AirPlay mirroring sender. Open Devices,
-use **Find TVs**, select a receiver or enter its IP and advertised port, then
-press **Share screen**. Enter the code displayed by the receiver or its configured
+Lyra's Android and Linux apps discover AirPlay receivers by name. On Linux, open
+Devices and select a receiver's name to start sharing. On Android, open
+**Choose AirPlay receiver** and tap the receiver in the destination drawer.
+IP entry is hidden under **Advanced connection** and is optional.
+Enter the code displayed by the receiver or its configured
 AirPlay password when prompted. Wayland uses the system screen-sharing portal.
 Use **Stop** to end the session. This integration currently sends video only.
 
@@ -214,3 +216,41 @@ approval prompt. The normal capture/stream setup still runs, system capture
 permissions remain mandatory, and unknown peers do not inherit the preference.
 Removing the pairing removes the preference. AirPlay receiver authentication is
 independent and is not disabled by this setting.
+
+## Named receiver discovery, dev0.0.9
+
+The normal picker shows receiver names and connects to the discovered address and
+advertised port when tapped. Android's **Search again** starts a fresh search.
+Linux's helper continuously browses Bonjour in the background; the renderer reads
+that live list. Manual IP/port fields are available only under Advanced connection.
+
+Android 14 and later use
+[continuous service-info callbacks](https://developer.android.com/reference/android/net/nsd/NsdManager#registerServiceInfoCallback(android.net.nsd.NsdServiceInfo,java.util.concurrent.Executor,android.net.nsd.NsdManager.ServiceInfoCallback)).
+This lets addresses and TXT records arrive in later updates and avoids concurrent
+one-shot resolution failures. Older Android versions serialize resolution and
+retry failures. Stop unregisters callbacks and releases the multicast lock;
+callbacks from a stopped search cannot repopulate the list. Capability parsing
+combines legacy `features` and the little-endian `fex` capability vector, so a
+receiver advertising only extended mirroring capabilities is not discarded.
+
+The physical Pixel passed two instrumentation tests: capability parsing and
+discovery of all three temporary Bonjour receivers by name, including one with
+only `fex`. No receiver IP was supplied and no screen capture started. The Android
+discovery check also passed three stop/restart cycles. The desktop test passed
+real Bonjour discovery, hidden manual fields and mapping a named
+selection to its advertised endpoint. Its connect IPC was stubbed after discovery
+to avoid starting capture. These checks establish discovery and selection;
+physical TV playback and phone capture remain separate tests.
+
+Build and run the fixtures and tests with:
+
+```sh
+cargo build --release --example airplay-discovery-fixture
+node scripts/airplay-discovery-smoke.mjs
+# Requires the matching release and instrumentation APKs on the authorized device.
+ANDROID_SERIAL=<serial> node scripts/airplay-android-discovery.mjs
+```
+
+Discovery uses AirPlay's Bonjour advertisements. This does not add AirPlay to a TV
+without a receiver, bypass receiver authentication, or overcome network isolation.
+Android and Linux sending are implemented; Windows/macOS sending is not.

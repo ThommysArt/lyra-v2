@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap
 /** AirPlay is independent of Lyra pairing. Receiver PINs never become Lyra trust records. */
 object AirPlaySender {
  private val receivers=ConcurrentHashMap<String,AirPlayReceiver>()
- private var discovery:NsdManager.DiscoveryListener?=null
+ private var discovery:AirPlayDiscovery?=null
  @Volatile private var mirror:MirrorSession?=null
  @Volatile private var credential:CompletableDeferred<String?>?=null
  @Volatile private var phase="idle"
@@ -33,33 +33,26 @@ object AirPlaySender {
  private var target=""
  private var multicast:android.net.wifi.WifiManager.MulticastLock?=null
  private fun descriptor(r:AirPlayReceiver)=JSONObject().put("ip",r.address.hostAddress).put("port",r.port).put("name",r.name).put("model",r.model?:"")
- fun status():String {if(NativeCapture.target?.optBoolean("airplay")==true&&NativeCapture.error.isNotEmpty()){error=NativeCapture.error;phase="error"};return JSONObject().put("state",phase).put("error",error).put("target",target).put("receivers",JSONArray(receivers.values.map{descriptor(it)})).put("capture",JSONObject(NativeCapture.status())).toString()}
+ fun status():String {if(NativeCapture.target?.optBoolean("airplay")==true&&NativeCapture.error.isNotEmpty()){error=NativeCapture.error;phase="error"};return JSONObject().put("state",phase).put("error",error).put("target",target).put("receivers",JSONArray(receivers.values.sortedBy{it.name.lowercase()}.map{descriptor(it)})).put("capture",JSONObject(NativeCapture.status())).toString()}
  @Suppress("DEPRECATION")
  fun discover(context:Context) {
   if(discovery!=null)return
-  val manager=context.getSystemService(NsdManager::class.java)
+  error=""
+  receivers.clear()
   multicast=(context.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager).createMulticastLock("Lyra AirPlay").apply{setReferenceCounted(false);acquire()}
-  val listener=object:NsdManager.DiscoveryListener {
-   override fun onDiscoveryStarted(type:String){}
-   override fun onDiscoveryStopped(type:String){}
-   override fun onStartDiscoveryFailed(type:String,code:Int){error="AirPlay discovery failed ($code)";stopDiscovery(context)}
-   override fun onStopDiscoveryFailed(type:String,code:Int){}
-   override fun onServiceLost(info:NsdServiceInfo){receivers.entries.removeIf{it.value.name==info.serviceName}}
-   override fun onServiceFound(info:NsdServiceInfo){manager.resolveService(info,object:NsdManager.ResolveListener {
-    override fun onResolveFailed(service:NsdServiceInfo,code:Int){}
-    override fun onServiceResolved(service:NsdServiceInfo){
-     val host=(if(android.os.Build.VERSION.SDK_INT>=34)service.hostAddresses.firstOrNull{it is java.net.Inet4Address}else service.host)?:return
-     if(host !is java.net.Inet4Address)return
-     val txt=service.attributes.mapValues{String(it.value,Charsets.UTF_8)}
-     val receiver=AirPlayReceiver(service.serviceName,host,service.port,txt["deviceid"],txt["model"],txt["srcvers"],txt["pi"],txt["pk"],FeatureFlags.parse(txt["features"]),txtRecords=txt)
-     if(receiver.supportsMirroring)receivers["${host.hostAddress}:${service.port}"]=receiver
-    }
-   })}
-  }
-  discovery=listener
-  try{manager.discoverServices("_airplay._tcp.",NsdManager.PROTOCOL_DNS_SD,listener)}catch(e:Exception){stopDiscovery(context);throw e}
+  val browser=AirPlayDiscovery(context,{ service ->
+   val host=(if(android.os.Build.VERSION.SDK_INT>=34)service.hostAddresses.firstOrNull{it is java.net.Inet4Address}else service.host)
+   if(host is java.net.Inet4Address){
+    val txt=service.attributes.mapValues{String(it.value,Charsets.UTF_8)}
+    val receiver=AirPlayReceiver(service.serviceName,host,service.port,txt["deviceid"],txt["model"],txt["srcvers"],txt["pi"],txt["pk"],AirPlayFeatures.parse(txt),txtRecords=txt)
+    receivers.entries.removeIf{it.value.name==service.serviceName}
+    if(receiver.supportsMirroring)receivers["${host.hostAddress}:${service.port}"]=receiver
+   }
+  },{ name -> receivers.entries.removeIf{it.value.name==name} },{ message -> error=message })
+  discovery=browser
+  browser.start()
  }
- fun stopDiscovery(context:Context){discovery?.let{try{context.getSystemService(NsdManager::class.java).stopServiceDiscovery(it)}catch(_:Exception){}};discovery=null;multicast?.let{if(it.isHeld)it.release()};multicast=null}
+ fun stopDiscovery(context:Context){discovery?.stop();discovery=null;multicast?.let{if(it.isHeld)it.release()};multicast=null}
  fun command(context:Context,activity:Activity?,json:String,promise:Promise) {
   try {
    val value=JSONObject(json)

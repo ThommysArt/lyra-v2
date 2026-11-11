@@ -3,6 +3,13 @@ use crate::{model::Device, wire::validate_address, Engine};
 use anyhow::{bail, Result};
 use std::{net::IpAddr, time::Duration};
 
+pub struct LocalRoute {
+    pub address: String,
+    pub fingerprint: String,
+    pub preferred: String,
+    pub verified: std::time::Instant,
+}
+
 // The engine currently listens on IPv4. Do not advertise unusable IPv6 targets.
 pub fn overlay_ip(ip: IpAddr) -> bool {
     matches!(ip, IpAddr::V4(ip) if ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]))
@@ -14,6 +21,28 @@ pub fn overlay(address: &str) -> bool {
         .is_some_and(overlay_ip)
 }
 impl Engine {
+    pub(crate) fn confirm_local_route(&self, device: &Device, address: &str) {
+        if !overlay(address) {
+            self.local_routes.lock().unwrap().insert(
+                device.id.clone(),
+                LocalRoute {
+                    address: address.into(),
+                    fingerprint: device.fingerprint.clone(),
+                    preferred: device.address.clone(),
+                    verified: std::time::Instant::now(),
+                },
+            );
+        }
+    }
+    pub(crate) fn forget_local_route(&self, id: &str, address: &str) {
+        let mut routes = self.local_routes.lock().unwrap();
+        if routes
+            .get(id)
+            .is_some_and(|cached| cached.address == address)
+        {
+            routes.remove(id);
+        }
+    }
     pub fn local_endpoints(&self) -> Vec<String> {
         let port = reqwest::Url::parse(&self.device.address)
             .ok()
@@ -63,6 +92,7 @@ impl Engine {
             }
         };
         if changed {
+            self.local_routes.lock().unwrap().remove(&device.id);
             let _ = self.save();
         }
     }
@@ -116,6 +146,17 @@ impl Engine {
         addresses.sort();
         addresses.dedup();
         addresses.truncate(32);
+        // Reuse recent pinned TLS success. Probing before every chunk adds
+        // queueing delays to a busy link and can incorrectly abandon a working route.
+        if let Some(cached) = self.local_routes.lock().unwrap().get(&device.id) {
+            if cached.verified.elapsed() < Duration::from_secs(30)
+                && cached.fingerprint == device.fingerprint
+                && cached.preferred == device.address
+                && addresses.contains(&cached.address)
+            {
+                return Ok(cached.address.clone());
+            }
+        }
         let client = {
             let mut clients = self.clients.lock().unwrap();
             if let Some(client) = clients.get(&device.fingerprint) {
@@ -136,6 +177,7 @@ impl Engine {
                 .await
                 .is_ok()
         {
+            self.confirm_local_route(device, &device.address);
             return Ok(device.address.clone());
         }
         // Each tier has a fixed deadline, regardless of the number of stale interfaces.
@@ -159,6 +201,7 @@ impl Engine {
             }
             while let Some(result) = probes.join_next().await {
                 if let Ok(Some(address)) = result {
+                    self.confirm_local_route(device, &address);
                     return Ok(address);
                 }
             }
