@@ -63,6 +63,7 @@ class LyraPlaybackActivity:Activity() {
  private lateinit var player:ExoPlayer
  private var id=""
  private var revision=-1L
+ private var seekRevision=0L
  private var loaded=false
  private var closed=false
  private var error=""
@@ -83,8 +84,18 @@ class LyraPlaybackActivity:Activity() {
    main.post{
     if(closed)return@post
     if(s==null||s.optString("direction")!="receive"||s.optString("status") in listOf("incoming","stopped")){finish();return@post}
-    if(!loaded){val item=MediaItem.Builder().setUri(s.getString("url"));s.optString("mime").takeIf{it.isNotEmpty()&&it!="application/octet-stream"}?.let{item.setMimeType(it)};player.setMediaItem(item.build());player.seekTo((s.optDouble("position",0.0)*1000).toLong());player.prepare();player.playWhenReady=true;loaded=true}
-    val next=s.getLong("revision");if(next!=revision){revision=next;when(s.optString("command")){"play"->player.play();"pause"->player.pause();"seek"->player.seekTo((s.getDouble("position")*1000).toLong());"volume"->player.volume=s.getDouble("volume").toFloat()}}
+    if(!loaded){val item=MediaItem.Builder().setUri(s.getString("url"));s.optString("mime").takeIf{it.isNotEmpty()&&it!="application/octet-stream"}?.let{mime->
+     // Media3 treats an explicit unrecognized MIME as progressive content,
+     // even when the URL ends in .m3u8. Normalize the standard HLS aliases.
+     item.setMimeType(when(mime.lowercase(java.util.Locale.ROOT)){"application/vnd.apple.mpegurl","application/x-mpegurl","audio/mpegurl","audio/x-mpegurl"->androidx.media3.common.MimeTypes.APPLICATION_M3U8;else->mime})
+    };player.setMediaItem(item.build());player.seekTo((s.optDouble("position",0.0)*1000).toLong());player.prepare();player.playWhenReady=true;loaded=true}
+    val next=s.getLong("revision");if(next!=revision){
+     val seek=s.optLong("seekRevision",0L)
+     if(seek>seekRevision||(seek==0L&&s.optString("command")=="seek")){player.seekTo((s.optDouble("seekPosition",s.getDouble("position"))*1000).toLong());seekRevision=seek}
+     player.volume=s.getDouble("volume").toFloat()
+     if(s.has("playWhenReady"))player.playWhenReady=s.getBoolean("playWhenReady")else when(s.optString("command")){"play"->player.play();"pause"->player.pause()}
+     revision=next
+    }
     val status=when{error.isNotEmpty()->"error";player.playbackState==Player.STATE_ENDED->"ended";player.playbackState==Player.STATE_BUFFERING->"buffering";player.isPlaying->"playing";else->"paused"}
     val pos=player.currentPosition.coerceAtLeast(0)/1000.0;val duration=player.duration.coerceAtLeast(0)/1000.0;val ownRevision=revision;val volume=player.volume.toDouble()
     worker.execute{try{NativeBridge.call("playbackReport","id" to id,"status" to status,"position" to pos,"duration" to duration,"revision" to ownRevision,"volume" to volume,"error" to error)}catch(_:Exception){}}

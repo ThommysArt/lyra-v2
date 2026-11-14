@@ -1,3 +1,5 @@
+import { ensureQaDisplay } from "./qa-isolation.mjs";
+await ensureQaDisplay(import.meta.url);
 import { _electron as electron, expect } from "@playwright/test";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -50,7 +52,13 @@ const report = { passed: false, checks: [], errors: [] };
 try {
 	app = await electron.launch({
 		executablePath: resolve("apps/desktop/node_modules/electron/dist/electron"),
-		args: ["--no-sandbox", "apps/desktop"],
+		args: [
+			"--no-sandbox",
+			...(process.env.LYRA_QA_ISOLATED_DISPLAY
+				? ["--ozone-platform=x11", "--mute-audio"]
+				: []),
+			"apps/desktop",
+		],
 		env,
 		timeout: 60000,
 	});
@@ -59,8 +67,12 @@ try {
 	await expect(
 		page.getByRole("heading", { name: "Devices", exact: true }),
 	).toBeVisible({ timeout: 30000 });
-	const usbBinding=await page.evaluate(()=>window.lyra.usb({action:"accessoryList"}));if(!Array.isArray(usbBinding.devices))throw Error("Native USB binding failed to load in Electron");
- const desktop = await page.evaluate(() =>
+	const usbBinding = await page.evaluate(() =>
+		window.lyra.usb({ action: "accessoryList" }),
+	);
+	if (!Array.isArray(usbBinding.devices))
+		throw Error("Native USB binding failed to load in Electron");
+	const desktop = await page.evaluate(() =>
 		window.lyra.command({ action: "snapshot" }),
 	);
 	const pair = await peer.command({ action: "pair", invite: desktop.invite });
@@ -119,28 +131,24 @@ try {
 			.toBeGreaterThan(0.5);
 	} catch (e) {
 		console.log(
-			await viewer
-				.locator("video")
-				.evaluate((v) => ({
-					error: v.error
-						? { code: v.error.code, message: v.error.message }
-						: null,
-					network: v.networkState,
-					ready: v.readyState,
-					paused: v.paused,
-				})),
+			await viewer.locator("video").evaluate((v) => ({
+				error: v.error
+					? { code: v.error.code, message: v.error.message }
+					: null,
+				network: v.networkState,
+				ready: v.readyState,
+				paused: v.paused,
+			})),
 		);
 		console.log(await viewer.locator("body").innerText());
 		throw e;
 	}
-	const media = await viewer
-		.locator("video")
-		.evaluate((v) => ({
-			width: v.videoWidth,
-			height: v.videoHeight,
-			muted: v.muted,
-			audioTracks: v.audioTracks?.length ?? null,
-		}));
+	const media = await viewer.locator("video").evaluate((v) => ({
+		width: v.videoWidth,
+		height: v.videoHeight,
+		muted: v.muted,
+		audioTracks: v.audioTracks?.length ?? null,
+	}));
 	if (media.width !== 640 || media.height !== 360 || media.muted)
 		throw Error("Original video/audio presentation failed");
 	report.checks.push(
@@ -175,18 +183,72 @@ try {
 	report.checks.push(
 		"Remote pause, seek, volume and resume control the actual media player",
 	);
+	for (let burst = 0; burst < 25; burst++) {
+		const position = 2 + (burst % 4);
+		await peer.command({
+			action: "playbackControl",
+			id,
+			command: "seek",
+			position,
+		});
+		await peer.command({ action: "playbackControl", id, command: "pause" });
+		await peer.command({
+			action: "playbackControl",
+			id,
+			command: "volume",
+			volume: 0.4,
+		});
+		await expect
+			.poll(() =>
+				viewer
+					.locator("video")
+					.evaluate((v) => ({
+						paused: v.paused,
+						position: Math.round(v.currentTime),
+						volume: v.volume,
+					})),
+			)
+			.toEqual({ paused: true, position, volume: 0.4 });
+		await peer.command({
+			action: "playbackControl",
+			id,
+			command: "seek",
+			position: 1,
+		});
+		await peer.command({ action: "playbackControl", id, command: "play" });
+		await peer.command({
+			action: "playbackControl",
+			id,
+			command: "volume",
+			volume: 0.25,
+		});
+		await expect
+			.poll(() =>
+				viewer
+					.locator("video")
+					.evaluate(
+						(v) =>
+							!v.paused &&
+							v.currentTime >= 1 &&
+							v.currentTime < 3 &&
+							v.volume === 0.25,
+					),
+			)
+			.toBe(true);
+	}
+	report.checks.push(
+		"150 rapid controls in 25 seek/pause/volume and seek/play/volume bursts preserve all player intent",
+	);
 	await viewer.getByRole("button", { name: "Fullscreen", exact: true }).click();
 	await expect(viewer.locator(".viewer-shell")).toHaveAttribute(
 		"data-fullscreen",
 		"true",
 	);
 	await expect(viewer.locator(".chrome")).toBeHidden();
-	const geometry = await viewer
-		.locator("video")
-		.evaluate((v) => ({
-			radius: getComputedStyle(v).borderRadius,
-			frame: getComputedStyle(v.parentElement).borderWidth,
-		}));
+	const geometry = await viewer.locator("video").evaluate((v) => ({
+		radius: getComputedStyle(v).borderRadius,
+		frame: getComputedStyle(v.parentElement).borderWidth,
+	}));
 	if (geometry.radius !== "0px" || geometry.frame !== "0px")
 		throw Error("Fullscreen frame is rounded or bordered");
 	await viewer.keyboard.press("Escape");
@@ -207,21 +269,40 @@ try {
 	report.checks.push(
 		"Fullscreen button, Escape and F11 use square edge-to-edge presentation without window controls",
 	);
-    console.log("Checking DOM fullscreen entry");
-    await viewer.evaluate(()=>document.documentElement.requestFullscreen());
-    console.log("DOM fullscreen entered");
-    await expect.poll(()=>viewer.evaluate(()=>!!document.fullscreenElement)).toBe(true);
-    await viewer.keyboard.press("Escape");
-    await expect.poll(()=>viewer.evaluate(()=>!!document.fullscreenElement)).toBe(false);
-    await expect(viewer.locator(".viewer-shell")).toHaveAttribute("data-fullscreen","false");
-    report.checks.push("Escape also exits DOM-initiated fullscreen");console.log("DOM fullscreen exited");
+	console.log("Checking DOM fullscreen entry");
+	await viewer.evaluate(() => document.documentElement.requestFullscreen());
+	console.log("DOM fullscreen entered");
+	await expect
+		.poll(() => viewer.evaluate(() => !!document.fullscreenElement))
+		.toBe(true);
+	await viewer.keyboard.press("Escape");
+	await expect
+		.poll(() => viewer.evaluate(() => !!document.fullscreenElement))
+		.toBe(false);
+	await expect(viewer.locator(".viewer-shell")).toHaveAttribute(
+		"data-fullscreen",
+		"false",
+	);
+	report.checks.push("Escape also exits DOM-initiated fullscreen");
+	console.log("DOM fullscreen exited");
 	await peer.command({ action: "playbackControl", id, command: "stop" });
 	await expect.poll(() => app.windows().length).toBe(1);
 	report.checks.push("Stop closes playback and revokes the media resource");
 	if (report.errors.length) throw Error(report.errors.join("\n"));
 	report.passed = true;
-} catch(error) { console.error(error); throw error; } finally {
-    if(app){const force=setTimeout(()=>app.process().kill("SIGKILL"),5000);try{await app.close();}catch{}finally{clearTimeout(force);}}
+} catch (error) {
+	console.error(error);
+	throw error;
+} finally {
+	if (app) {
+		const force = setTimeout(() => app.process().kill("SIGKILL"), 5000);
+		try {
+			await app.close();
+		} catch {
+		} finally {
+			clearTimeout(force);
+		}
+	}
 	peer.stop();
 	await mkdir("artifacts", { recursive: true });
 	await writeFile(

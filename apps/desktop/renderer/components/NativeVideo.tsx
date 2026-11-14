@@ -34,6 +34,7 @@ export function NativeVideo({
 		let waiting = true;
 		let previous = "";
 		let newest: VideoFrame | undefined;
+		let scheduled: VideoFrame | undefined;
 		let animation = 0;
 		let audio: AudioContext | undefined;
 		let audioUntil = 0;
@@ -59,7 +60,20 @@ export function NativeVideo({
 		};
 		const paint = () => {
 			animation = 0;
-			const frame = newest;
+			// Keep the next frame until its presentation time. Replacing it on
+			// every decoder output starves video when the audio allowance is
+			// longer than one frame interval.
+			if (
+				newest &&
+				clock &&
+				performance.now() >= clock.at + (newest.timestamp - clock.pts) / 1000
+			) {
+				scheduled?.close();
+				scheduled = newest;
+				newest = undefined;
+				dropped++;
+			}
+			const frame = scheduled;
 			if (
 				frame &&
 				clock &&
@@ -68,7 +82,6 @@ export function NativeVideo({
 				animation = requestAnimationFrame(paint);
 				return;
 			}
-			newest = undefined;
 			if (!frame) return;
 			try {
 				const node = canvas.current;
@@ -89,6 +102,9 @@ export function NativeVideo({
 				);
 			} finally {
 				frame.close();
+				scheduled = newest;
+				newest = undefined;
+				if (scheduled) animation = requestAnimationFrame(paint);
 			}
 		};
 		const run = async () => {
@@ -110,7 +126,8 @@ export function NativeVideo({
 						dropped++;
 					}
 
-					newest = frame;
+					if (!scheduled) scheduled = frame;
+					else newest = frame;
 					if (!animation) animation = requestAnimationFrame(paint);
 				},
 				error: (e) => onError(`H.264 decoder: ${e.message}`),
@@ -251,6 +268,8 @@ export function NativeVideo({
 					if (lagMs > 160 || decoder.decodeQueueSize > 8) {
 						waiting = true;
 						newest?.close();
+						scheduled?.close();
+						scheduled = undefined;
 						newest = undefined;
 						dropped++;
 						feedback(true, true, lagMs);
@@ -296,6 +315,8 @@ export function NativeVideo({
 			void audio?.close();
 			cancelAnimationFrame(animation);
 			newest?.close();
+			scheduled?.close();
+			scheduled = undefined;
 			newest = undefined;
 			if (decoder?.state !== "closed") decoder?.close();
 		};

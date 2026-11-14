@@ -7,6 +7,7 @@ use axum::{
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Arc};
@@ -26,6 +27,11 @@ pub struct Session {
     pub volume: f64,
     pub revision: u64,
     pub command: String,
+    pub play_when_ready: bool,
+    pub seek_revision: u64,
+    pub seek_position: f64,
+    #[serde(skip)]
+    pub control_seqs: BTreeMap<String, u64>,
     pub updated: u64,
     pub error: String,
     pub token: String,
@@ -139,6 +145,10 @@ impl Engine {
             volume: 1.0,
             revision: 0,
             command: "load".into(),
+            play_when_ready: true,
+            seek_revision: 0,
+            seek_position: 0.0,
+            control_seqs: BTreeMap::new(),
             updated: now(),
             error: String::new(),
             token: String::new(),
@@ -146,6 +156,7 @@ impl Engine {
         };
         {
             let mut p = self.playback.lock().unwrap();
+            p.sessions.retain(|_, s| s.status != "stopped");
             if p.sessions.len() >= 8 {
                 p.resources.retain(|_, r| r.session != id);
                 bail!("Stop an existing playback session first");
@@ -183,6 +194,7 @@ impl Engine {
         media_mime(source["mime"].as_str(), "")?;
         let mut p = self.playback.lock().unwrap();
         prune(&mut p);
+        p.sessions.retain(|_, s| s.status != "stopped");
         if p.sessions.len() >= 8 || p.sessions.contains_key(id) {
             bail!("Playback session limit reached");
         }
@@ -205,6 +217,10 @@ impl Engine {
                 volume: 1.0,
                 revision: 0,
                 command: "load".into(),
+                play_when_ready: true,
+                seek_revision: 0,
+                seek_position: 0.0,
+                control_seqs: BTreeMap::new(),
                 updated: now(),
                 error: String::new(),
                 token: format!(
@@ -234,7 +250,10 @@ impl Engine {
                     bail!("No incoming playback offer");
                 }
                 let mut p = self.playback.lock().unwrap();
-                let s = p.sessions.get_mut(id).unwrap();
+                let s = p.sessions.get_mut(id).context("Session ended")?;
+                if s.direction != "receive" || s.status != "incoming" {
+                    bail!("No incoming playback offer");
+                }
                 s.status = "loading".into();
                 s.updated = now();
                 s.revision += 1;
@@ -270,13 +289,19 @@ impl Engine {
                     .chars()
                     .take(240)
                     .collect::<String>();
-                // A report from a prior command must not undo a newer seek or pause.
-                if cmd["revision"].as_u64() != Some(s.revision) {
-                    return Ok(json!({"stale":true}));
-                }
                 {
                     let mut p = self.playback.lock().unwrap();
                     let current = p.sessions.get_mut(id).context("Session ended")?;
+                    if matches!(current.status.as_str(), "incoming" | "stopped")
+                        || cmd["revision"].as_u64() != Some(current.revision)
+                    {
+                        return Ok(json!({"stale":true}));
+                    }
+                    if status == "playing" {
+                        current.play_when_ready = true;
+                    } else if status == "paused" {
+                        current.play_when_ready = false;
+                    }
                     current.status = status.into();
                     current.position = position;
                     current.duration = duration;
@@ -284,27 +309,36 @@ impl Engine {
                     current.error = error.clone();
                     current.updated = now();
                 }
-                let _=self.rpc(&self.peer(&s.peer_id)?,"playbackState",json!({"sessionId":id,"revision":s.revision,"status":status,"position":position,"duration":duration,"volume":volume,"error":error})).await;
+                let reply=self.rpc(&self.peer(&s.peer_id)?,"playbackState",json!({"sessionId":id,"revision":s.revision,"status":status,"position":position,"duration":duration,"volume":volume,"error":error})).await;
+                if reply.is_ok_and(|value| value["stopped"] == true) {
+                    self.stop_playback(id);
+                }
                 Ok(json!({"ok":true}))
             }
             "playbackControl" => {
                 if s.direction == "send" {
                     let seq = {
                         let mut p = self.playback.lock().unwrap();
-                        let current = p.sessions.get_mut(id).unwrap();
+                        let current = p.sessions.get_mut(id).context("Session ended")?;
                         current.client_seq += 1;
                         current.client_seq
                     };
                     let mut body = cmd.clone();
                     body["sessionId"] = json!(id);
                     body["seq"] = json!(seq);
-                    let result = self
-                        .rpc(&self.peer(&s.peer_id)?, "playbackControl", body)
-                        .await?;
-                    if cmd["command"] == "stop" {
+                    let stopping = cmd["command"] == "stop";
+                    if stopping {
                         self.stop_playback(id);
                     }
-                    Ok(result)
+                    let result = self
+                        .rpc(&self.peer(&s.peer_id)?, "playbackControl", body)
+                        .await;
+                    if stopping {
+                        return Ok(
+                            result.unwrap_or_else(|_| json!({"ok":true,"remoteNotified":false}))
+                        );
+                    }
+                    result
                 } else {
                     self.apply_playback_control(id, cmd)?;
                     if cmd["command"] == "stop" {
@@ -328,74 +362,56 @@ impl Engine {
             s.status = "stopped".into();
             s.command = "stop".into();
             s.updated = now();
-            s.revision += 1;
+            s.revision = s.revision.saturating_add(1);
         }
         p.resources.retain(|_, r| r.session != id);
     }
     pub fn apply_playback_control(&self, id: &str, cmd: &Value) -> Result<()> {
         let mut p = self.playback.lock().unwrap();
         let s = p.sessions.get_mut(id).context("Session ended")?;
-        if s.direction != "receive" || s.status == "stopped" {
-            bail!("Playback is not active");
-        }
-        let command = cmd["command"]
-            .as_str()
-            .context("Missing playback command")?;
-        if s.status == "incoming" && command != "stop" {
-            bail!("Approve playback first");
-        }
-        match command {
-            "play" => {}
-            "pause" => {}
-            "seek" => {
-                s.position = finite(
-                    cmd["position"].as_f64().context("Missing position")?,
-                    0.0,
-                    864000.0,
-                )?
-            }
-            "volume" => {
-                s.volume = finite(cmd["volume"].as_f64().context("Missing volume")?, 0.0, 1.0)?
-            }
-            "stop" => {
-                s.status = "stopped".into();
-            }
-            _ => bail!("Unknown playback command"),
-        }
-        s.command = command.into();
-        s.revision += 1;
-        s.updated = now();
-        if command == "stop" {
+        apply_control(s, cmd)?;
+        if cmd["command"] == "stop" {
             p.resources.retain(|_, r| r.session != id);
         }
         Ok(())
     }
     pub fn playback_remote_control(&self, peer: &str, body: &Value) -> Result<Value> {
         let id = body["sessionId"].as_str().context("Missing session")?;
-        {
-            let mut p = self.playback.lock().unwrap();
-            let s = p.sessions.get_mut(id).context("Session ended")?;
-            if s.peer_id != peer || s.direction != "receive" {
-                bail!("Playback owner mismatch");
-            }
-            let seq = body["seq"].as_u64().context("Missing sequence")?;
-            if seq <= s.client_seq {
-                return Ok(json!({"stale":true}));
-            }
-            s.client_seq = seq;
+        let mut p = self.playback.lock().unwrap();
+        let s = p.sessions.get_mut(id).context("Session ended")?;
+        if s.peer_id != peer || s.direction != "receive" {
+            bail!("Playback owner mismatch");
         }
-        self.apply_playback_control(id, body)?;
+        let seq = body["seq"].as_u64().context("Missing sequence")?;
+        let family = control_family(body)?;
+        if seq <= *s.control_seqs.get(family).unwrap_or(&0) {
+            return Ok(json!({"stale":true}));
+        }
+        apply_control(s, body)?;
+        s.control_seqs.insert(family.into(), seq);
+        s.client_seq = s.client_seq.max(seq);
+        if body["command"] == "stop" {
+            p.resources.retain(|_, r| r.session != id);
+        }
         Ok(json!({"ok":true}))
     }
     pub fn playback_state(&self, peer: &str, body: &Value) -> Result<Value> {
         let id = body["sessionId"].as_str().context("Missing session")?;
         let mut p = self.playback.lock().unwrap();
-        let s = p.sessions.get_mut(id).context("Session ended")?;
+        let Some(s) = p.sessions.get_mut(id) else {
+            return Ok(json!({"stopped":true}));
+        };
         if s.peer_id != peer || s.direction != "send" {
             bail!("Playback owner mismatch");
         }
         let revision = body["revision"].as_u64().context("Missing revision")?;
-        if revision < s.revision || s.status == "stopped" {
+        if revision == u64::MAX {
+            bail!("Invalid playback revision");
+        }
+        if s.status == "stopped" {
+            return Ok(json!({"stale":true,"stopped":true}));
+        }
+        if revision < s.revision {
             return Ok(json!({"stale":true}));
         }
         let status = body["status"].as_str().context("Missing state")?;
@@ -412,19 +428,22 @@ impl Engine {
         {
             bail!("Invalid playback state");
         }
-        s.revision = revision;
-        s.status = status.into();
-        s.position = finite(
+        let position = finite(
             body["position"].as_f64().unwrap_or(s.position),
             0.0,
             864000.0,
         )?;
-        s.duration = finite(
+        let duration = finite(
             body["duration"].as_f64().unwrap_or(s.duration),
             0.0,
             864000.0,
         )?;
-        s.volume = finite(body["volume"].as_f64().unwrap_or(s.volume), 0.0, 1.0)?;
+        let volume = finite(body["volume"].as_f64().unwrap_or(s.volume), 0.0, 1.0)?;
+        s.revision = revision;
+        s.status = status.into();
+        s.position = position;
+        s.duration = duration;
+        s.volume = volume;
         s.error = body["error"]
             .as_str()
             .unwrap_or("")
@@ -437,6 +456,50 @@ impl Engine {
         }
         Ok(json!({"ok":true}))
     }
+}
+fn control_family(cmd: &Value) -> Result<&'static str> {
+    match cmd["command"].as_str() {
+        Some("play" | "pause") => Ok("transport"),
+        Some("seek") => Ok("seek"),
+        Some("volume") => Ok("volume"),
+        Some("stop") => Ok("stop"),
+        _ => bail!("Unknown playback command"),
+    }
+}
+fn apply_control(s: &mut Session, cmd: &Value) -> Result<()> {
+    if s.status == "stopped" && cmd["command"] == "stop" {
+        return Ok(());
+    }
+    if s.direction != "receive" || s.status == "stopped" {
+        bail!("Playback is not active");
+    }
+    let command = cmd["command"]
+        .as_str()
+        .context("Missing playback command")?;
+    if s.status == "incoming" && command != "stop" {
+        bail!("Approve playback first");
+    }
+    match command {
+        "play" => s.play_when_ready = true,
+        "pause" => s.play_when_ready = false,
+        "seek" => {
+            let position = finite(
+                cmd["position"].as_f64().context("Missing position")?,
+                0.0,
+                864000.0,
+            )?;
+            s.position = position;
+            s.seek_position = position;
+            s.seek_revision = s.revision + 1;
+        }
+        "volume" => s.volume = finite(cmd["volume"].as_f64().context("Missing volume")?, 0.0, 1.0)?,
+        "stop" => s.status = "stopped".into(),
+        _ => bail!("Unknown playback command"),
+    }
+    s.command = command.into();
+    s.revision += 1;
+    s.updated = now();
+    Ok(())
 }
 fn prune(p: &mut Playback) {
     p.sessions.retain(|_, s| {
@@ -710,7 +773,19 @@ pub async fn local_media(
     };
     let status = remote.status();
     let rh = remote.headers().clone();
-    let mut response = Response::new(Body::from_stream(remote.bytes_stream()));
+    let session_id = s.id.clone();
+    let peer_id = s.peer_id.clone();
+    let stream = remote.bytes_stream().take_while(move |_| {
+        let approved = e.peer(&peer_id).is_ok()
+            && e.playback
+                .lock()
+                .unwrap()
+                .sessions
+                .get(&session_id)
+                .is_some_and(|s| !matches!(s.status.as_str(), "incoming" | "stopped"));
+        futures_util::future::ready(approved)
+    });
+    let mut response = Response::new(Body::from_stream(stream));
     *response.status_mut() = status;
     for name in [
         header::CONTENT_TYPE,

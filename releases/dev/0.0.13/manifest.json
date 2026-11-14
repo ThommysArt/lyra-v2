@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "channel": "dev",
+  "version": "0.0.13",
+  "androidVersionCode": 14,
+  "label": "dev0.0.13",
+  "createdAt": "2026-11-14T09:48:43.071Z",
+  "artifacts": [
+    {
+      "name": "Lyra-dev0.0.13-android-universal.apk",
+      "platform": "android",
+      "architecture": "universal",
+      "bytes": 175733841,
+      "sha256": "764ac72838831e2dbe7cbe0fa760eee47df655c8be4599b4b64971c2195e79a6",
+      "sourceRevision": "5c204fbe6d29a00c6ad0cf9955f6df082e954c24",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-14T13:22:34.212Z",
+      "verification": {
+        "status": "passed",
+        "report": "docs/benchmarks/dev0.0.13.json",
+        "scope": "Local stress and physical Pixel acceptance; documented recorder and platform limits apply"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.13-linux-x64.AppImage",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 141850366,
+      "sha256": "bdb3e0749e47da005f80de14ee84bad23ea1f24152c4f5a76e9af462d5a580d3",
+      "sourceRevision": "5c204fbe6d29a00c6ad0cf9955f6df082e954c24",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-14T13:20:40.073Z",
+      "verification": {
+        "status": "passed",
+        "report": "docs/benchmarks/dev0.0.13.json",
+        "scope": "Local stress and physical Pixel acceptance; documented recorder and platform limits apply"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.13-linux-x64.deb",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 139582868,
+      "sha256": "a55cc72fbbf6a40370a510da8b10ebdc67f2024cd6726f54916fcd8858f2f600",
+      "sourceRevision": "5c204fbe6d29a00c6ad0cf9955f6df082e954c24",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-14T13:20:38.350Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.13-linux-x64.tar.gz",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 143141146,
+      "sha256": "f0af54342b4e1f675f15280ad0c60caccb0816acdc3baaec830b114aa1aedbde",
+      "sourceRevision": "5c204fbe6d29a00c6ad0cf9955f6df082e954c24",
+      "workingTree": "modified",
+      "packagedAt": "2026-11-14T13:20:39.197Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    }
+  ]
+}

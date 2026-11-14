@@ -41,6 +41,7 @@ export interface PlaybackSession {
  id: string; peerId: string; direction: "send" | "receive"; title: string;
  status: "incoming" | "offered" | "loading" | "playing" | "paused" | "buffering" | "ended" | "error" | "stopped";
  position: number; duration: number; volume: number; revision: number; command: string;
+ playWhenReady?: boolean; seekRevision?: number; seekPosition?: number;
  error: string; url?: string; mime?: string;
 }
 export interface Snapshot {

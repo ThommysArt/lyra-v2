@@ -183,6 +183,7 @@ export function PlaybackViewer() {
 	const video = useRef<HTMLVideoElement>(null);
 	const latest = useRef<PlaybackSession>(undefined);
 	const applied = useRef(-1);
+	const appliedSeek = useRef(0);
 	const call = (cmd: Command) => window.lyra.playback(cmd);
 	const run = (fn: () => Promise<unknown>) =>
 		void fn().catch((e) => setError(String(e.message || e)));
@@ -276,9 +277,16 @@ export function PlaybackViewer() {
 			);
 		} else v.src = s.url;
 		const ready = () => {
-			v.currentTime = s.position;
-			v.volume = s.volume;
-			void v.play().catch((e) => setError(e.message));
+			const current = latest.current || s;
+			v.currentTime = current.seekRevision
+				? current.seekPosition!
+				: current.position;
+			appliedSeek.current = current.seekRevision || 0;
+			v.volume = current.volume;
+			if (current.playWhenReady !== false)
+				void v.play().catch((e) => setError(e.message));
+			else v.pause();
+			applied.current = current.revision;
 		};
 		v.addEventListener("loadedmetadata", ready, { once: true });
 		return () => {
@@ -293,12 +301,22 @@ export function PlaybackViewer() {
 	useEffect(() => {
 		const s = session,
 			v = video.current;
-		if (!s || !v || s.revision === applied.current) return;
+		if (!s || !v || v.readyState === 0 || s.revision === applied.current)
+			return;
+		if ((s.seekRevision || 0) > appliedSeek.current) {
+			v.currentTime = s.seekPosition!;
+			appliedSeek.current = s.seekRevision!;
+		} else if (!s.seekRevision && s.command === "seek")
+			v.currentTime = s.position;
+		v.volume = s.volume;
+		if (
+			s.playWhenReady === false ||
+			(s.playWhenReady === undefined && s.command === "pause")
+		)
+			v.pause();
+		else if (s.playWhenReady === true || s.command === "play")
+			void v.play().catch((e) => setError(e.message));
 		applied.current = s.revision;
-		if (s.command === "pause") v.pause();
-		if (s.command === "play") void v.play().catch((e) => setError(e.message));
-		if (s.command === "seek") v.currentTime = s.position;
-		if (s.command === "volume") v.volume = s.volume;
 	}, [session?.revision]);
 	return (
 		<div

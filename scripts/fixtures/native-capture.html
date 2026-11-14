@@ -1,0 +1,13 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Lyra capture fixture</title>
+<style>body{margin:0;background:#111;color:white;font:32px monospace}canvas{width:100%;height:85vh}</style>
+<div>Lyra capture test</div>
+<canvas width="600" height="1000"></canvas>
+<script>
+const canvas=document.querySelector('canvas'),context=canvas.getContext('2d'),started=performance.now();
+function draw(time){context.fillStyle='#101020';context.fillRect(0,0,600,1000);context.fillStyle='#00e5ff';context.fillRect((time/3)%700-100,100,100,650);context.fillStyle='white';context.font='68px monospace';context.fillText(((time-started)/1000).toFixed(3),30,70);requestAnimationFrame(draw)}
+requestAnimationFrame(draw);
+navigator.wakeLock?.request('screen').catch(()=>{});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)navigator.wakeLock?.request('screen').catch(()=>{})});
+</script>

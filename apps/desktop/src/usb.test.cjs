@@ -110,3 +110,121 @@ test("a pin rejection rolls back both mappings without saving a route", async ()
 	assert.equal(usb.status().routes.length, 0);
 	assert.equal(calls.filter((a) => a.includes("--remove")).length, 2);
 });
+
+test("USB burst queue bounds requests, serializes mutations and recovers after failure", async () => {
+	const { createQueue } = require("./usb.cjs");
+	const queue = createQueue(8);
+	let active = 0,
+		peak = 0,
+		done = 0;
+	const results = await Promise.allSettled(
+		Array.from({ length: 200 }, (_, i) =>
+			queue(async () => {
+				active++;
+				peak = Math.max(peak, active);
+				try {
+					await new Promise((resolve) => setImmediate(resolve));
+					if (i === 3) throw Error("USB cable removed");
+					done++;
+					return i;
+				} finally {
+					active--;
+				}
+			}),
+		),
+	);
+	assert.equal(peak, 1);
+	assert.equal(done, 7);
+	assert.equal(results.filter((x) => x.status === "rejected").length, 193);
+	assert.equal(await queue(async () => 42), 42);
+});
+
+test("queued concurrent USB reconnects never leak owned tunnel mappings", async () => {
+	const { createQueue } = require("./usb.cjs");
+	const queue = createQueue(128);
+	const mappings = new Set();
+	let port = 20000;
+	const usb = createUsb({
+		run: async (_file, args) => {
+			await new Promise((resolve) => setImmediate(resolve));
+			if (args[0] === "devices")
+				return { stdout: "List of devices attached\nphone device usb:1-2\n" };
+			if (args.includes("--remove")) {
+				assert.ok(mappings.delete(args.at(-1)));
+				return { stdout: "" };
+			}
+			const value = String(++port);
+			mappings.add("tcp:" + value);
+			return { stdout: value };
+		},
+		command: async (cmd) =>
+			cmd.action === "snapshot"
+				? {
+						device: { address: "https://127.0.0.1:53328" },
+						peers: [
+							{
+								confirmed: true,
+								device: {
+									id: "peer",
+									platform: "android",
+									address: "https://127.0.0.1:53329",
+								},
+							},
+						],
+					}
+				: {},
+	});
+	await Promise.all(
+		Array.from({ length: 100 }, () =>
+			queue(() => usb.connect("peer", "phone")),
+		),
+	);
+	assert.equal(mappings.size, 2);
+	await queue(() => usb.disconnect("peer"));
+	assert.equal(mappings.size, 0);
+	assert.equal(usb.status().routes.length, 0);
+});
+test("shutdown removes owned ADB mappings when the engine stops replying", async () => {
+	const removed = [];
+	let frozen = false;
+	const usb = createUsb({
+		cleanupTimeoutMs: 25,
+		command: async (cmd) => {
+			if (frozen) return new Promise(() => {});
+			if (cmd.action === "snapshot")
+				return {
+					device: { address: "https://127.0.0.1:1" },
+					peers: [
+						{
+							confirmed: true,
+							device: {
+								id: "peer",
+								platform: "android",
+								address: "https://127.0.0.1:2",
+							},
+						},
+					],
+				};
+			return {};
+		},
+		run: async (_file, args) => {
+			if (args.includes("--remove")) removed.push(args.join(" "));
+			return {
+				stdout:
+					args[0] === "devices"
+						? "List of devices attached\nphone device usb:1-2\n"
+						: args.includes("forward")
+							? "34567"
+							: "45678",
+			};
+		},
+	});
+	await usb.connect("peer", "phone");
+	frozen = true;
+	await usb.close();
+	assert.deepEqual(usb.status().routes, []);
+	assert.deepEqual(removed.sort(), [
+		"-s phone forward --remove tcp:34567",
+		"-s phone reverse --remove tcp:45678",
+	]);
+});

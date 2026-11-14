@@ -229,3 +229,132 @@ test("accessory cancels a pending write before releasing the USB interface", asy
 	assert.equal(bridge.status(), null);
 	socket.destroy();
 });
+
+test("malformed accessory handshakes and control frames close without leaving a route", async () => {
+	const invalid = [
+		packet(255, 1),
+		packet(0, 1),
+		packet(0, 0x80000001, Buffer.from("x")),
+		packet(2, 1, Buffer.from("x")),
+		packet(1, 0),
+		packet(4, 1, Buffer.from("{}")),
+	];
+	for (const reversePort of [0, -1, 65536, 1.5, "40000", null])
+		invalid.push(
+			packet(4, 0, Buffer.from(JSON.stringify({ version: 1, reversePort }))),
+		);
+	invalid.push(packet(4, 0, Buffer.from("{broken")));
+	const oversized = packet(1, 1);
+	oversized.writeUInt32BE(65537, 5);
+	invalid.push(oversized);
+	for (let repetition = 0; repetition < 8; repetition++)
+		for (const malformed of invalid) {
+			const input = new EventEmitter();
+			let released = false,
+				closed = false,
+				activated = false;
+			input.direction = "in";
+			input.startPoll = () =>
+				queueMicrotask(() => input.emit("data", malformed));
+			input.stopPoll = (callback) => callback();
+			const device = {
+				busNumber: 1,
+				portNumbers: [2],
+				deviceDescriptor: { idVendor: 0x18d1, idProduct: 0x2d00 },
+				open() {},
+				close() {
+					closed = true;
+				},
+				interface: () => ({
+					claim() {},
+					endpoints: [input, { direction: "out" }],
+					release(_close, callback) {
+						released = true;
+						callback();
+					},
+				}),
+			};
+			const bridge = createAccessory({
+				library: () => ({ getDeviceList: () => [device] }),
+				command: async (cmd) => {
+					if (cmd.action === "snapshot")
+						return {
+							device: { address: "https://127.0.0.1:40000" },
+							peers: [
+								{
+									confirmed: true,
+									device: { id: "phone", platform: "android" },
+								},
+							],
+						};
+					if (cmd.action === "setTemporaryRoute" && cmd.address)
+						activated = true;
+					return {};
+				},
+			});
+			await assert.rejects(bridge.connect("phone", "1:2"));
+			assert.ok(released);
+			assert.ok(closed);
+			assert.equal(activated, false);
+			assert.equal(bridge.status(), null);
+		}
+});
+
+test("accessory detach during pin verification cannot publish a connected route", async () => {
+	const input = new EventEmitter();
+	input.direction = "in";
+	input.startPoll = () =>
+		queueMicrotask(() =>
+			input.emit(
+				"data",
+				packet(
+					4,
+					0,
+					Buffer.from(JSON.stringify({ version: 1, reversePort: 40001 })),
+				),
+			),
+		);
+	input.stopPoll = (callback) => callback();
+	let closed = false;
+	const changes = [];
+	const device = {
+		busNumber: 1,
+		portNumbers: [2],
+		deviceDescriptor: { idVendor: 0x18d1, idProduct: 0x2d00 },
+		open() {},
+		close() {
+			closed = true;
+		},
+		interface: () => ({
+			claim() {},
+			endpoints: [input, { direction: "out" }],
+			release(_close, callback) {
+				callback();
+			},
+		}),
+	};
+	const bridge = createAccessory({
+		library: () => ({ getDeviceList: () => [device] }),
+		command: async (cmd) => {
+			if (cmd.action === "snapshot")
+				return {
+					device: { address: "https://127.0.0.1:40000" },
+					peers: [
+						{ confirmed: true, device: { id: "phone", platform: "android" } },
+					],
+				};
+			changes.push(cmd);
+			if (cmd.action === "setTemporaryRoute" && cmd.address)
+				queueMicrotask(() =>
+					input.emit("error", Error("Cable removed during pin check")),
+				);
+			return {};
+		},
+	});
+	await assert.rejects(bridge.connect("phone", "1:2"), /disconnected/);
+	assert.equal(bridge.status(), null);
+	assert.ok(closed);
+	assert.ok(
+		changes.some((c) => c.action === "setTemporaryRoute" && c.address === null),
+	);
+});

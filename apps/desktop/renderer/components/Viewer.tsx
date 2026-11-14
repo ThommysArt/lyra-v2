@@ -4,7 +4,7 @@ import { NativeVideo } from "./NativeVideo";
 import { Chrome } from "./Chrome";
 import { useViewerFrame } from "./useViewerFrame";
 export function Viewer() {
- const presentation = useViewerPresentation();
+	const presentation = useViewerPresentation();
 	const video = useRef<HTMLVideoElement>(null);
 	const [nativeUrl, setNativeUrl] = useState<string>();
 	const [name, setName] = useState("Screen");
@@ -13,6 +13,10 @@ export function Viewer() {
 	const [paused, setPaused] = useState(false);
 	const { stage, frame, onSize, landscape } = useViewerFrame(phone);
 	const [fit, setFit] = useState(true);
+	const currentSource = () => {
+		const source = window.opener?.lyraViewer;
+		return source?.nativeUrl === nativeUrl ? source : undefined;
+	};
 	useEffect(() => {
 		const pixels = () =>
 			document.documentElement.style.setProperty(
@@ -73,19 +77,23 @@ export function Viewer() {
 	}, []);
 	return (
 		<div
-            onPointerMove={presentation.wake}
-            onFocusCapture={presentation.wake}
-            data-fullscreen={presentation.fullscreen}
-            data-controls={presentation.controls}
+			onPointerMove={presentation.wake}
+			onFocusCapture={presentation.wake}
+			data-fullscreen={presentation.fullscreen}
+			data-controls={presentation.controls}
 			className={`viewer-shell ${phone ? "phone-viewer" : ""} ${landscape ? "landscape" : ""}`}
 		>
 			<Chrome title={name} />
-			<div ref={stage} className={`viewer-stage ${rotating ? "reorienting" : ""}`}>
+			<div
+				ref={stage}
+				className={`viewer-stage ${rotating ? "reorienting" : ""}`}
+			>
 				<div ref={frame} className={phone ? "device-frame" : "display-frame"}>
 					{nativeUrl ? (
 						<NativeVideo
 							url={nativeUrl}
-                            onFeedback={value=>void window.opener?.lyraViewer?.feedback(value)}
+							onEnded={() => void currentSource()?.stop()}
+							onFeedback={(value) => void currentSource()?.feedback(value)}
 							paused={paused}
 							fit={fit}
 							onSize={(width, height) => {
@@ -94,7 +102,7 @@ export function Viewer() {
 								setTimeout(() => setRotating(false), 220);
 							}}
 							onError={(reason) => {
-								void window.opener?.lyraViewer?.fail(reason);
+								void currentSource()?.fail(reason);
 							}}
 						/>
 					) : (
@@ -131,11 +139,7 @@ export function Viewer() {
 					{paused ? "Resume view" : "Pause view"}
 				</button>
 				<button onClick={() => setFit(!fit)}>{fit ? "Fill" : "Fit"}</button>
-				<button
-					onClick={presentation.toggle}
-				>
-					Fullscreen
-				</button>
+				<button onClick={presentation.toggle}>Fullscreen</button>
 				<button
 					className="danger-text"
 					onClick={() => {

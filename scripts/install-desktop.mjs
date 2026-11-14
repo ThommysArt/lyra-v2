@@ -234,11 +234,17 @@ if (report.restarted) {
 	);
 	const env = { ...process.env };
 	delete env.ELECTRON_RUN_AS_NODE;
-	const child = spawn(wrapper, [], {
-		detached: true,
-		stdio: ["ignore", log, log],
-		env,
-	});
+	const child = spawn(
+		wrapper,
+		process.env.LYRA_QA_ISOLATED_DISPLAY
+			? ["--ozone-platform=x11", "--mute-audio"]
+			: [],
+		{
+			detached: true,
+			stdio: ["ignore", log, log],
+			env,
+		},
+	);
 	await new Promise((resolve, reject) => {
 		child.once("spawn", resolve);
 		child.once("error", reject);

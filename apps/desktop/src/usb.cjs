@@ -17,7 +17,33 @@ function devices(output) {
 		})
 		.filter((d) => d.serial && !d.serial.startsWith("*"));
 }
-function createUsb({ command, run = execute, launch = spawn }) {
+function createQueue(limit = 8) {
+	let tail = Promise.resolve(),
+		pending = 0;
+	return (operation) => {
+		if (pending >= limit)
+			return Promise.reject(
+				Error("USB connection busy; wait for the current operation"),
+			);
+		pending++;
+		const result = tail.then(operation);
+		tail = result.then(
+			() => {
+				pending--;
+			},
+			() => {
+				pending--;
+			},
+		);
+		return result;
+	};
+}
+function createUsb({
+	command,
+	run = execute,
+	launch = spawn,
+	cleanupTimeoutMs = 1500,
+}) {
 	const routes = new Map(),
 		mirrors = new Map();
 	const adb = async (args) =>
@@ -25,15 +51,35 @@ function createUsb({ command, run = execute, launch = spawn }) {
 			await run("adb", args, { timeout: 15000, maxBuffer: 1024 * 1024 })
 		).stdout.trim();
 	const list = async () => devices(await adb(["devices", "-l"]));
-	async function disconnect(peerId) {
+	async function disconnect(peerId, shutdown = false) {
 		const route = routes.get(peerId);
 		if (!route) return;
-		try {
-			await command({ action: "tunnelPeerRoute", peerId, address: null });
-		} catch {}
-		await command({ action: "setTemporaryRoute", peerId, address: null }).catch(
-			() => {},
-		);
+		const notify = (async () => {
+			try {
+				await command({ action: "tunnelPeerRoute", peerId, address: null });
+			} catch {}
+			await command({
+				action: "setTemporaryRoute",
+				peerId,
+				address: null,
+			}).catch(() => {});
+		})();
+		if (shutdown) {
+			// Remove owned ADB mappings even if the engine has stopped replying.
+			// This deadline applies only during shutdown, when no replacement route
+			// can race a delayed notification from the old connection.
+			let timer;
+			try {
+				await Promise.race([
+					notify,
+					new Promise((resolve) => {
+						timer = setTimeout(resolve, cleanupTimeoutMs);
+					}),
+				]);
+			} finally {
+				clearTimeout(timer);
+			}
+		} else await notify;
 		routes.delete(peerId);
 		await Promise.allSettled([
 			adb(["-s", route.serial, "forward", "--remove", `tcp:${route.forward}`]),
@@ -157,9 +203,11 @@ function createUsb({ command, run = execute, launch = spawn }) {
 		child.once("exit", () => mirrors.delete(serial));
 	}
 	async function close() {
-		for (const peer of [...routes.keys()]) await disconnect(peer);
 		for (const child of mirrors.values()) child.kill();
 		mirrors.clear();
+		await Promise.allSettled(
+			[...routes.keys()].map((peer) => disconnect(peer, true)),
+		);
 	}
 	return {
 		list,
@@ -173,4 +221,4 @@ function createUsb({ command, run = execute, launch = spawn }) {
 		}),
 	};
 }
-module.exports = { createUsb, devices };
+module.exports = { createUsb, devices, createQueue };

@@ -2,7 +2,7 @@
 
 File transfer, original-media playback, and view-only screen mirroring for paired Ubuntu, Windows, and Android devices. Expo renders the Android interface, Electron renders the desktop interface, and the same Rust engine handles pairing and file transfer on both.
 
-The current release is `dev0.0.12`. See [current verification](docs/dev0.0.12-verification.md), [verification](docs/verification.md), and [redesign verification](docs/redesign-verification.md) for measured results and remaining acceptance. Physical Pixel 6 and Windows runtime acceptance remain separate from local tests.
+The current release is `dev0.0.13`. See [stress verification](docs/dev0.0.13-stress-verification.md), [Pixel baseline verification](docs/dev0.0.12-verification.md), [verification](docs/verification.md), and [redesign verification](docs/redesign-verification.md) for measured results and remaining acceptance. Physical Pixel 6 and Windows runtime acceptance remain separate from local tests.
 
 ## Use the app
 
@@ -80,3 +80,5 @@ For a release-engine benchmark, stop heavy builds, run `pnpm engine:build`, then
 - `docs/device-sharing-research.md`: OSS source findings and earlier failure analysis.
 
 The encrypted identity uses Android Keystore or Electron safeStorage protection. Desktop startup fails if no secure keyring is available. Pairing links contain public keys and addresses. Requests bind sender, recipient, action, payload, timestamp, and nonce. File bytes stay outside JavaScript. Android-to-desktop video uses native MediaProjection, hardware MediaCodec H.264, pinned TLS, and WebCodecs. Desktop-to-Android video uses WebRTC. Both use paired authenticated signaling.
+
+Desktop GUI stress tests use an isolated Linux display. Install Xvfb, xauth, and Openbox, then run `pnpm test:playback`, `pnpm test:native-video`, or `node scripts/stress-lifecycle.mjs`. To isolate another GUI command or an installed-app verification, use `node scripts/with-qa-display.mjs <command> [args...]`.

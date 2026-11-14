@@ -233,6 +233,7 @@ function createAccessory({ command, library = () => require("usb") }) {
 		function close() {
 			if (closed) return closedPromise;
 			closed = true;
+			rejectHello?.(Error("USB disconnected"));
 			closing = closedPromise;
 			if (current?.id === id) {
 				current = undefined;
@@ -263,11 +264,15 @@ function createAccessory({ command, library = () => require("usb") }) {
 			}
 			return closedPromise;
 		}
-		let resolveHello, rejectHello;
+		let resolveHello,
+			rejectHello,
+			helloReceived = false;
 		const hello = new Promise((resolve, reject) => {
 			resolveHello = resolve;
 			rejectHello = reject;
 		});
+		// A USB error can precede the listener startup await.
+		hello.catch(() => {});
 		const timeout = setTimeout(() => {
 			rejectHello(Error("Allow Lyra to open this USB accessory on Android"));
 			close();
@@ -281,10 +286,20 @@ function createAccessory({ command, library = () => require("usb") }) {
 						id = pending.readUInt32BE(offset + 1),
 						length = pending.readUInt32BE(offset + 5);
 					if (length > MAX) throw Error("Invalid USB frame length");
+					if (
+						(type <= 2 && id === 0) ||
+						([0, 2, 3].includes(type) && length !== 0)
+					)
+						throw Error("Invalid USB control frame");
 					if (pending.length - offset < 9 + length) break;
+					if (type !== 4 && !helloReceived)
+						throw Error("USB handshake required");
 					const payload = pending.subarray(offset + 9, offset + 9 + length);
 					offset += 9 + length;
 					if (type === 4) {
+						if (id !== 0 || helloReceived)
+							throw Error("Invalid duplicate USB handshake");
+						helloReceived = true;
 						const data = JSON.parse(payload.toString());
 						if (
 							data.version !== 1 ||
@@ -327,12 +342,12 @@ function createAccessory({ command, library = () => require("usb") }) {
 			rejectHello(error);
 			close();
 		});
-		input.startPoll(1, MAX);
 		try {
 			await new Promise((resolve, reject) => {
 				server.once("error", reject);
 				server.listen(0, "127.0.0.1", resolve);
 			});
+			input.startPoll(1, MAX);
 			const remote = await hello;
 			clearTimeout(timeout);
 			await command({
@@ -345,6 +360,7 @@ function createAccessory({ command, library = () => require("usb") }) {
 				peerId,
 				address: `https://127.0.0.1:${remote.reversePort}`,
 			});
+			if (closed) throw Error("USB disconnected during setup");
 			current = { peerId, id, close, send };
 			return { peerId, id };
 		} catch (error) {

@@ -307,4 +307,29 @@ mod tests {
         queue.close();
         assert!(queue.next().await.is_none());
     }
+    #[tokio::test]
+    async fn stress_slow_viewer_queue_and_close_wakeup() {
+        for _ in 0..100 {
+            let queue = Arc::new(FrameQueue::default());
+            queue.push(frame(2));
+            queue.push(frame(1));
+            for i in 0..1000 {
+                queue.push(frame(if i % 60 == 0 {
+                    1
+                } else if i % 3 == 0 {
+                    256
+                } else {
+                    0
+                }));
+                assert!(queue.frames.lock().unwrap().queue.len() <= 7);
+            }
+            let reader = queue.clone();
+            let task = tokio::spawn(async move { while reader.next().await.is_some() {} });
+            queue.close();
+            tokio::time::timeout(std::time::Duration::from_secs(1), task)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+    }
 }
