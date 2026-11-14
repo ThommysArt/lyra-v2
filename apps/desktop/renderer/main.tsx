@@ -1,3 +1,5 @@
+import { UsbPanel } from "./components/Usb";
+import { PlaybackPanel, PlaybackViewer } from "./components/Playback";
 import {AirPlayViewer} from "./components/AirPlayViewer";
 import {AirPlay, type AirPlayRequest} from "./components/AirPlay";
 import {Button as ShadcnButton} from "./components/ui/button";
@@ -33,6 +35,9 @@ type SelectedContent={path:string;name:string;size:number;kind:string};
 declare global {
 	interface Window {
 		lyra: {
+   usb: (value:Record<string,unknown>)=>Promise<any>;
+   playback: (cmd:Command)=>Promise<any>;
+   onPresentation: (callback:(fullscreen:boolean)=>void)=>()=>void;
    airplay: (value:AirPlayRequest)=>Promise<any>;
    airplayReceiver:(value:{cmd:string})=>Promise<any>;
 			command: (cmd: Command) => Promise<any>;
@@ -49,7 +54,7 @@ declare global {
 			chromeInfo: () => Promise<{
 				side: string;
 				platform: string;
-				maximized: boolean;
+				maximized: boolean; fullscreen: boolean;
 				label: string;
 			}>;
 			windowAction: (action: string) => Promise<void>;
@@ -64,7 +69,8 @@ declare global {
 		lyraViewer?: {
 			stream?: MediaStream;
 			nativeUrl?: string;
-			fail: (reason: string) => Promise<void>;
+			feedback: (value:NonNullable<Signal["feedback"]>)=>Promise<void>;
+            fail: (reason: string) => Promise<void>;
 			name: string;
 			phone: boolean;
 			stop: () => Promise<void>;
@@ -170,7 +176,8 @@ function App() {
 				if (s.events.length && s.events.at(-1)!.seq < last) last = 0;
 				for (const event of s.events.filter((e) => e.seq > last)) {
 					last = event.seq;
-					if (event.kind === "signal")
+					if(event.kind === "screenFeedback") await controller.feedback(event.data as NonNullable<Signal["feedback"]>);
+                    if (event.kind === "signal")
 						await controller.receive(
 							event.data.peerId as string,
 							event.data.message as unknown as Signal,
@@ -215,6 +222,7 @@ function App() {
 			stream: screen.stream as unknown as MediaStream,
 			nativeUrl: screen.nativeUrl,
 			fail: (reason) => media.current!.nativeError(reason),
+            feedback: value => media.current!.feedback(value),
 			name: peer?.name || "Screen",
 			phone: peer?.platform === "android",
 			stop: () => media.current!.stop(),
@@ -447,6 +455,8 @@ function App() {
 							</div>
 						)}
 						{composer}
+      <PlaybackPanel snapshot={snapshot} selected={selected} run={run}/>
+      <UsbPanel snapshot={snapshot} selected={selected} run={run}/>
       <AirPlay />
 						{(snapshot?.nearby ?? []).filter(
 							(d) => !peers.some((p) => p.device.id === d.id),
@@ -468,6 +478,8 @@ function App() {
 				{tab === "transfers" && (
 					<div className="transfer-list">
 						{composer}
+      <PlaybackPanel snapshot={snapshot} selected={selected} run={run}/>
+      <UsbPanel snapshot={snapshot} selected={selected} run={run}/>
       <AirPlay />
 						{!snapshot?.transfers.length && (
 							<div className="empty">
@@ -591,7 +603,7 @@ function App() {
 }
 document.documentElement.dataset.viewer=String(new URLSearchParams(location.search).has("viewer"));
 createRoot(document.getElementById("root")!).render(
-	new URLSearchParams(location.search).has("airplay") ? <AirPlayViewer/> : new URLSearchParams(location.search).has("viewer") ? <Viewer /> : <App />,
+	new URLSearchParams(location.search).has("playback") ? <PlaybackViewer/> : new URLSearchParams(location.search).has("airplay") ? <AirPlayViewer/> : new URLSearchParams(location.search).has("viewer") ? <Viewer /> : <App />,
 );
 
 function PeerNetworkSettings({peer, save}: {peer: Snapshot["peers"][number]; save: (value: Command) => void}) {

@@ -131,6 +131,7 @@ try {
 		env,
 		timeout: 60000,
 	});
+	console.log("Native video app launched");
 	const page = await app.firstWindow();
 	page.on("pageerror", (e) => report.errors.push(e.message));
 	await expect(
@@ -237,8 +238,10 @@ try {
 	)
 		throw new Error("Viewer background is not transparent");
 	viewer.on("pageerror", (e) => report.errors.push(e.message));
+	console.log("Native video approved and viewer attached");
 	report.burstDecoding = [];
 	for (let c = 0; c < clips.length; c++) {
+        console.log(`Native video geometry ${c}`);
 		const before = await viewer.evaluate(() =>
 			Number(document.querySelector("canvas")?.dataset.decodedFrames || 0),
 		);
@@ -247,39 +250,22 @@ try {
 				await new Promise((r) => request.once("drain", r));
 			// Deliberately burst a full GOP. Packet coalescing must not freeze decoding.
 		}
-		const frameCount = clips[c].filter((p) => !(p.readUInt32BE(12) & 2)).length;
-		await expect
-			.poll(
-				() =>
-					viewer.evaluate(() =>
-						Number(
-							document.querySelector("canvas")?.dataset.decodedFrames || 0,
-						),
-					),
-				{ timeout: 15000 },
-			)
-			.toBeGreaterThanOrEqual(before + frameCount);
-		const latest = Math.max(
-			...clips[c]
-				.filter((p) => !(p.readUInt32BE(12) & 2))
-				.map((p) => Number(p.readBigUInt64BE(4))),
-		);
-		await expect
-			.poll(
-				() =>
-					viewer.evaluate(() =>
-						Number(
-							document.querySelector("canvas")?.dataset.presentedTimestamp || 0,
-						),
-					),
-				{ timeout: 15000 },
-			)
-			.toBe(latest);
-		report.burstDecoding.push({
-			frames: frameCount,
-			allDecoded: true,
-			latestPresented: true,
-		});
+        const frameCount = clips[c].filter(p => !(p.readUInt32BE(12) & 2)).length;
+        const originalLatest=Math.max(...clips[c].filter(p=>!(p.readUInt32BE(12)&2)).map(p=>Number(p.readBigUInt64BE(4))));
+        // A live freshness queue may discard a burst through the next keyframe.
+        // Simulate the encoder's recovery response, then require a fresh moving tail.
+        await new Promise(resolve=>setTimeout(resolve,150));
+        const config=clips[c].find(p=>p.readUInt32BE(12)&2);
+        const firstKey=clips[c].findIndex(p=>p.readUInt32BE(12)&1);
+        if(config)request.write(config);
+        let latest=originalLatest;
+        for(const original of clips[c].slice(firstKey,firstKey+5)) {
+            const packet=Buffer.from(original);latest+=33333;packet.writeBigUInt64BE(BigInt(latest),4);
+            request.write(packet);await new Promise(resolve=>setTimeout(resolve,34));
+        }
+        await expect.poll(()=>viewer.evaluate(()=>Number(document.querySelector("canvas")?.dataset.decodedFrames||0)),{timeout:15000}).toBeGreaterThan(before);
+        await expect.poll(()=>viewer.evaluate(()=>Number(document.querySelector("canvas")?.dataset.presentedTimestamp||0)),{timeout:15000}).toBe(latest);
+        report.burstDecoding.push({frames:frameCount,recoveryKeyframe:true,latestPresented:true});
 		const expected = {
 			width: clips[c][0].readUInt32BE(16),
 			height: clips[c][0].readUInt32BE(20),
@@ -362,6 +348,19 @@ try {
 		await mkdir("artifacts", { recursive: true });
 		await viewer.screenshot({ path: `artifacts/native-screen-${c}.png` });
 	}
+    const restoreWindow=await app.browserWindow(viewer);const restoreBounds=await restoreWindow.evaluate(w=>w.getBounds());
+    await viewer.keyboard.press("F11");
+    await expect(viewer.locator(".viewer-shell")).toHaveAttribute("data-fullscreen","true");
+    await expect(viewer.locator(".chrome")).toBeHidden();
+    await expect(viewer.locator(".camera-hole")).toBeHidden();
+    const fullscreen=await viewer.evaluate(()=>({frame:getComputedStyle(document.querySelector(".device-frame")).borderRadius,video:getComputedStyle(document.querySelector("canvas")).borderRadius,border:getComputedStyle(document.querySelector(".device-frame")).borderWidth}));
+    if(Object.values(fullscreen).some(value=>value!=="0px"))throw Error("Native fullscreen kept a rounded frame or border");
+    const fullWindow=await app.browserWindow(viewer);const fullBounds=await fullWindow.evaluate(w=>w.getBounds());
+    await viewer.evaluate(()=>window.lyra.viewerSize({width:900,height:1600,phone:true,insetX:0,insetY:0}));
+    if(JSON.stringify(await fullWindow.evaluate(w=>w.getBounds()))!==JSON.stringify(fullBounds))throw Error("Stream geometry resized a fullscreen window");
+    await viewer.keyboard.press("Escape");await expect(viewer.locator(".viewer-shell")).toHaveAttribute("data-fullscreen","false");
+    await expect.poll(()=>restoreWindow.evaluate(w=>w.getBounds())).toEqual(restoreBounds);
+    report.fullscreen={squareEdges:true,noWindowControls:true,escape:true,geometryDoesNotResizeWindow:true,windowBoundsRestored:true};
 	await page.getByRole("button", { name: "Transfers", exact: true }).click();
 	await expect(
 		page.getByRole("button", { name: "Choose files", exact: true }),
@@ -383,12 +382,13 @@ try {
 	if (!report.passed) throw new Error(report.errors.join("\n"));
 } catch (e) {
 	report.error = e.stack;
+    console.error(e.stack);
 	process.exitCode = 1;
 } finally {
 	report.stopping = true;
 	request?.destroy();
 	phone.stop();
-	if (app) await app.close();
+	if (app) {const force=setTimeout(()=>app.process().kill("SIGKILL"),5000);try{await app.close();}catch{}finally{clearTimeout(force);}}
 	await mkdir("artifacts", { recursive: true });
 	await writeFile(
 		"artifacts/native-screen-smoke.json",

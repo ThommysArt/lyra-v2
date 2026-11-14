@@ -37,7 +37,14 @@ export interface EngineEvent {
 	kind: string;
 	data: Record<string, unknown>;
 }
+export interface PlaybackSession {
+ id: string; peerId: string; direction: "send" | "receive"; title: string;
+ status: "incoming" | "offered" | "loading" | "playing" | "paused" | "buffering" | "ended" | "error" | "stopped";
+ position: number; duration: number; volume: number; revision: number; command: string;
+ error: string; url?: string; mime?: string;
+}
 export interface Snapshot {
+ playback?: PlaybackSession[];
 	downloads?: string;
 	protocol: number;
 	device: Device;

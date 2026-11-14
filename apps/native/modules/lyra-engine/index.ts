@@ -1,11 +1,18 @@
 import { requireNativeModule } from "expo";
 export default requireNativeModule("LyraEngine") as {
-	airplayAsync(value:string):Promise<string>;
+	usbAccessoryAsync(connect:boolean):Promise<string>;
+ usbAccessoryStatusAsync():Promise<string>;
+ playUriAsync(peerId:string,uri:string,name:string):Promise<string>;
+ openPlaybackAsync(id:string):Promise<void>;
+ airplayAsync(value:string):Promise<string>;
  receiveFolderAsync():Promise<string>;
  chooseReceiveFolderAsync():Promise<string>;
  resetReceiveFolderAsync():Promise<string>;
  startScreenAsync(target: string): Promise<void>;
  stopScreenAsync(sessionId: string): Promise<void>;
+ requestScreenAudioAsync():Promise<{granted:boolean}>;
+ screenFeedbackAsync(value:string):Promise<void>;
+ screenOptionsAsync(value:string):Promise<string>;
  screenStatusAsync(): Promise<string>;
  requestPermissionsAsync(): Promise<{ granted: boolean }>;
 	startAsync(): Promise<void>;

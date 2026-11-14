@@ -1,8 +1,10 @@
+import { useViewerPresentation } from "./useViewerPresentation";
 import { useEffect, useRef, useState } from "react";
 import { NativeVideo } from "./NativeVideo";
 import { Chrome } from "./Chrome";
 import { useViewerFrame } from "./useViewerFrame";
 export function Viewer() {
+ const presentation = useViewerPresentation();
 	const video = useRef<HTMLVideoElement>(null);
 	const [nativeUrl, setNativeUrl] = useState<string>();
 	const [name, setName] = useState("Screen");
@@ -71,6 +73,10 @@ export function Viewer() {
 	}, []);
 	return (
 		<div
+            onPointerMove={presentation.wake}
+            onFocusCapture={presentation.wake}
+            data-fullscreen={presentation.fullscreen}
+            data-controls={presentation.controls}
 			className={`viewer-shell ${phone ? "phone-viewer" : ""} ${landscape ? "landscape" : ""}`}
 		>
 			<Chrome title={name} />
@@ -79,6 +85,7 @@ export function Viewer() {
 					{nativeUrl ? (
 						<NativeVideo
 							url={nativeUrl}
+                            onFeedback={value=>void window.opener?.lyraViewer?.feedback(value)}
 							paused={paused}
 							fit={fit}
 							onSize={(width, height) => {
@@ -125,7 +132,7 @@ export function Viewer() {
 				</button>
 				<button onClick={() => setFit(!fit)}>{fit ? "Fill" : "Fit"}</button>
 				<button
-					onClick={() => void document.documentElement.requestFullscreen()}
+					onClick={presentation.toggle}
 				>
 					Fullscreen
 				</button>

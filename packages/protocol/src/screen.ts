@@ -2,12 +2,15 @@ export interface NativeTarget {
 	url: string;
 	fingerprint: string;
 	viewUrl?: string;
+ protocol?: number;
+ audio?: boolean;
 }
-// Media stays in the platform WebRTC implementation. Only signaling crosses this API.
+// Paired signaling approves either platform WebRTC tracks or the native encoded-media path.
 export interface Signal {
 	sessionId: string;
 	type:
-		| "native-offer"
+		| "native-feedback"
+        | "native-offer"
 		| "share-request"
 		| "view-request"
 		| "accept"
@@ -18,7 +21,8 @@ export interface Signal {
 		| "reject";
 	sdp?: { type: string; sdp: string };
 	candidate?: unknown;
-	transport?: "native-h264";
+	feedback?: {keyframe?:boolean;congested?:boolean;decodeQueue?:number;lagMs?:number};
+ transport?: "native-h264";
 	target?: NativeTarget;
 }
 export interface Track {
@@ -72,6 +76,7 @@ export interface ScreenState {
 		limitation: string;
 		encoder: string;
 		encodeMs: number;
+        queueAgeMs?:number;dropped?:number;feedbacks?:number;audio?:boolean;targetBitrate?:number;
 	};
 }
 interface Session {
@@ -105,6 +110,7 @@ export class ScreenController {
 					sessionId: string,
 				): Promise<void>;
 				stop(sessionId: string): Promise<void>;
+                feedback?(sessionId:string,value:NonNullable<Signal["feedback"]>):Promise<void>;
 			};
 			nativeReceiver?: {
 				prepare(peerId: string, sessionId: string): Promise<NativeTarget>;
@@ -213,7 +219,7 @@ export class ScreenController {
 		await this.send({
 			type: "accept",
 			transport: "native-h264",
-			target: { url: target.url, fingerprint: target.fingerprint },
+			target: { url: target.url, fingerprint: target.fingerprint, ...(target.protocol ? {protocol:target.protocol,audio:target.audio===true} : {}) },
 		});
 	}
 	async nativeStatus(value: {
@@ -241,7 +247,8 @@ export class ScreenController {
 			this.options.update(this.state);
 		}
 	}
-	async nativeError(reason: string) {
+	async feedback(value:NonNullable<Signal["feedback"]>) { const s=this.session;if(s?.native&&s.mode==="receive"&&s.accepted)await this.send({type:"native-feedback",feedback:value}); }
+    async nativeError(reason: string) {
 		if (this.session?.native) await this.fail(new Error(reason));
 	}
 
@@ -360,6 +367,7 @@ export class ScreenController {
 				return;
 			}
 			if (!s || s.id !== message.sessionId || s.peerId !== peerId) return;
+            if(message.type==="native-feedback"&&s.native&&s.mode==="send"&&s.accepted){await this.options.nativeSender?.feedback?.(s.id,message.feedback??{});return;}
 			if (message.type === "stop" || message.type === "reject") {
 				await this.stop(undefined, false);
                 this.update("idle",{error:message.type==="reject"?"Screen sharing was declined":"Screen sharing stopped on the other device"});

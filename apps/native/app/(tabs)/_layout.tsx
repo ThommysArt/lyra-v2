@@ -1,5 +1,5 @@
 import { NativeTabs } from "expo-router/native-tabs";
-import { router, usePathname } from "expo-router";
+import { useRouter, usePathname } from "expo-router";
 import { Platform, View } from "react-native";
 import { NativeCompactTabBar } from "expo-native-compact-tabs";
 import { tabBarController } from "../../features/tab-controller";
@@ -24,8 +24,9 @@ const items = [
 	},
 ];
 export default function Layout() {
+	const router = useRouter();
 	const { fullscreen, composerVisible } = useLyra();
-	const { colors } = useTheme();
+	const { colors, scheme } = useTheme();
 	const pathname = usePathname();
 	const compact = tabBarController.useCompact();
 	return (
@@ -37,6 +38,7 @@ export default function Layout() {
 			</NativeTabs>
 			{!fullscreen && !composerVisible && (
 				<NativeCompactTabBar
+                    key={scheme}
 					items={items}
 					compact={compact}
 					selectedIndex={Math.max(

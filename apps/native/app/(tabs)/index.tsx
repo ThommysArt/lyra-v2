@@ -1,3 +1,4 @@
+import { PlaybackPanel } from "../../features/playback";
 import {AirPlay} from "../../features/airplay";
 import {Text} from "../../features/text";
 import { useState, useEffect } from "react";
@@ -46,6 +47,7 @@ export default function Devices() {
 		>
 			<PairApprovals />
 			<ScreenPlayer />
+            <PlaybackPanel/>
             <AirPlay />
 			{!running && (
 				<View style={{ gap: 14, paddingBottom: 26 }}>
@@ -95,7 +97,7 @@ export default function Devices() {
 							key={p.device.id}
 							style={{
 								borderBottomWidth: 1,
-								borderColor: "#282828",
+								borderColor: colors.line,
 								paddingVertical: 20,
 								gap: 18,
 							}}

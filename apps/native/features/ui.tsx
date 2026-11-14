@@ -1,3 +1,4 @@
+import { useSystemAppearance } from "../contexts/app-theme-context";
 import {Text} from "./text";
 import React, { useEffect } from "react";
 import {
@@ -60,7 +61,7 @@ export function Button({
 	style?: ViewStyle;
 }) {
 	return (
-		<Host matchContents seedColor="#bdbdbd" style={style}>
+		<ThemedHost matchContents seedColor="#bdbdbd" style={style}>
 			<ExpoButton
 				label={title}
 				onPress={onPress}
@@ -68,7 +69,7 @@ export function Button({
 				variant={primary ? "filled" : "outlined"}
 				style={{ borderRadius: 999, height: 44 }}
 			><ComposeText style={{fontFamily:"DMSans_500Medium", fontSize:14}}>{title}</ComposeText></ExpoButton>
-		</Host>
+		</ThemedHost>
 	);
 }
 export function Switch({
@@ -81,7 +82,7 @@ export function Switch({
 	label: string;
 }) {
 	return (
-		<Host matchContents seedColor="#bdbdbd">
+		<ThemedHost matchContents seedColor="#bdbdbd">
 			<ExpoSwitch
 				value={value}
 				onValueChange={onValueChange}
@@ -91,13 +92,13 @@ export function Switch({
 						: undefined
 				}
 			/>
-		</Host>
+		</ThemedHost>
 	);
 }
 export function TextEditor({value,onChangeText,readOnly=false}:{value:string;onChangeText:(text:string)=>void;readOnly?:boolean}) {
  const state=useNativeState(value);
  useEffect(()=>{state.value=value},[value,state]);
- return <Host seedColor="#bdbdbd" style={{height:150,width:"100%"}}><ExpoInput value={state} onChangeText={onChangeText} multiline editable={!readOnly} accessibilityLabel={readOnly?"Received text":"Text to send"} placeholder="Write or paste text…" textStyle={{fontFamily:"DMSans_400Regular"}} style={{height:150,borderRadius:20,padding:14}} /></Host>;
+ return <ThemedHost seedColor="#bdbdbd" style={{height:150,width:"100%"}}><ExpoInput value={state} onChangeText={onChangeText} multiline editable={!readOnly} accessibilityLabel={readOnly?"Received text":"Text to send"} placeholder="Write or paste text…" textStyle={{fontFamily:"DMSans_400Regular"}} style={{height:150,borderRadius:20,padding:14}} /></ThemedHost>;
 }
 export function PairingLinkInput({
 	value,
@@ -111,7 +112,7 @@ export function PairingLinkInput({
 		state.value = value;
 	}, [value, state]);
 	return (
-		<Host
+		<ThemedHost
 			matchContents={{ vertical: true }}
 			style={{ width: "100%" }}
 			seedColor="#bdbdbd"
@@ -131,7 +132,7 @@ export function PairingLinkInput({
 					padding: 16,
 				}}
 			/>
-		</Host>
+		</ThemedHost>
 	);
 }
 
@@ -267,7 +268,7 @@ const baseStyles = StyleSheet.create({
 });
 
 export function useTheme() {
-	const scheme = useColorScheme() === "dark" ? "dark" : "light";
+	const scheme = useSystemAppearance();
 	const colors =
 		scheme === "dark"
 			? baseColors
@@ -289,9 +290,14 @@ export function useTheme() {
 		body: { ...baseStyles.body, color: colors.secondary },
 		small: { ...baseStyles.small, color: colors.secondary },
 		label: { ...baseStyles.label, color: colors.secondary },
+        button: { ...baseStyles.button, borderColor: colors.line },
+        buttonText: { ...baseStyles.buttonText, color: colors.fg },
+        primary: { ...baseStyles.primary, backgroundColor: colors.fg, borderColor: colors.fg },
 		input: { ...baseStyles.input, color: colors.fg, borderColor: colors.line },
 		verification: { ...baseStyles.verification, color: colors.fg },
 		divider: { ...baseStyles.divider, backgroundColor: colors.line },
 	};
 	return { colors, s, scheme };
 }
+
+function ThemedHost(props: React.ComponentProps<typeof Host>) { const scheme=useSystemAppearance(); return <Host {...props} key={scheme} colorScheme={scheme}/>; }

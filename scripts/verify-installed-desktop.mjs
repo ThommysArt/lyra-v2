@@ -31,7 +31,9 @@ export async function verifyInstalled({ wrapper, profile, label, root }) {
 			throw new Error(
 				`Installed UI has version ${info.label}, expected ${label}`,
 			);
-		const snapshot = await page.evaluate(() =>
+		const usbBinding=await page.evaluate(()=>window.lyra.usb({action:"accessoryList"}));
+        if(!Array.isArray(usbBinding.devices))throw new Error("Installed native USB binding failed to load");
+        const snapshot = await page.evaluate(() =>
 			window.lyra.command({ action: "snapshot" }),
 		);
 		if (

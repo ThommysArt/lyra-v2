@@ -620,3 +620,93 @@ async fn disabled_overlay_is_never_probed_and_enabled_failure_is_bounded() {
     assert!(start.elapsed() < std::time::Duration::from_secs(2));
     a.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn playback_original_ranges_approval_control_and_revocation() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "Source", &security::random_key()).await;
+    let b = engine(&db, "Player", &security::random_key()).await;
+    let pair = a
+        .command(json!({"action":"pair","device":b.device}))
+        .await
+        .unwrap();
+    let pair_id = pair["id"].as_str().unwrap();
+    b.command(json!({"action":"approvePair","id":pair_id}))
+        .await
+        .unwrap();
+    let p = a.journal.lock().unwrap().pairings[pair_id].clone();
+    a.finish_pair(p).await.unwrap();
+    let path = da.path().join("movie.mp4");
+    let original: Vec<u8> = (0..200000).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&path, &original).unwrap();
+    let offer=a.command(json!({"action":"playbackStart","peerId":b.device.id,"title":"movie.mp4","source":{"kind":"peer-media","path":path}})).await.unwrap();
+    let id = offer["id"].as_str().unwrap();
+    let pending = b.snapshot();
+    assert_eq!(pending["playback"][0]["status"], "incoming");
+    assert!(pending["playback"][0]["url"].is_null());
+    assert!(pending["playback"][0]["source"].is_null());
+    assert!(b
+        .command(json!({"action":"playbackControl","id":id,"command":"play"}))
+        .await
+        .is_err());
+    b.command(json!({"action":"playbackAccept","id":id}))
+        .await
+        .unwrap();
+    let ready = b.snapshot();
+    let url = ready["playback"][0]["url"].as_str().unwrap();
+    let client = reqwest::Client::new();
+    let response = client
+        .get(url)
+        .header("Range", "bytes=123-9999")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 206);
+    assert_eq!(response.headers()["content-range"], "bytes 123-9999/200000");
+    assert_eq!(
+        response.bytes().await.unwrap().as_ref(),
+        &original[123..10000]
+    );
+    let response = client.head(url).send().await.unwrap();
+    assert_eq!(
+        response.headers()["content-length"],
+        original.len().to_string()
+    );
+    assert_eq!(
+        client
+            .get(url)
+            .header("Range", "bytes=200000-")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        416
+    );
+    a.command(json!({"action":"playbackControl","id":id,"command":"seek","position":42}))
+        .await
+        .unwrap();
+    let state = b.snapshot();
+    assert_eq!(state["playback"][0]["position"], 42.0);
+    assert_eq!(state["playback"][0]["command"], "seek");
+    assert!(
+        b.command(
+            json!({"action":"playbackReport","id":id,"status":"playing","position":0,"revision":1})
+        )
+        .await
+        .unwrap()["stale"]
+            == true
+    );
+    let revision = state["playback"][0]["revision"].clone();
+    b.command(json!({"action":"playbackReport","id":id,"status":"playing","position":42,"duration":120,"revision":revision})).await.unwrap();
+    assert_eq!(a.snapshot()["playback"][0]["status"], "playing");
+    a.command(json!({"action":"playbackControl","id":id,"command":"volume","volume":0.3}))
+        .await
+        .unwrap();
+    assert_eq!(b.snapshot()["playback"][0]["volume"], 0.3);
+    b.revoke(&a.device.id, false);
+    assert_eq!(client.get(url).send().await.unwrap().status(), 403);
+    assert!(b.snapshot()["playback"].as_array().unwrap().is_empty());
+    a.stop();
+    b.stop();
+}

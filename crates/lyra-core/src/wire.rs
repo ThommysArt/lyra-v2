@@ -65,6 +65,7 @@ pub async fn serve(e: Arc<Engine>, listener: TcpListener) -> Result<()> {
     let tls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(config));
     let app = Router::new()
         .route("/rpc", post(rpc))
+        .route("/media/{token}", get(crate::playback::resource))
         .route("/screen-upload/{token}", post(crate::screen::upload))
         .route("/screen-view/{token}", get(crate::screen::view))
         .route("/chunk/{id}/{offset}", put(chunk))
@@ -112,6 +113,33 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
     }
     let id = digest(&s.key);
     match s.action.as_str() {
+        "routeTunnel" => {
+            let peer = e.peer(&id)?;
+            if let Some(address) = s.body["address"].as_str() {
+                validate_address(address)?;
+                let url = reqwest::Url::parse(address)?;
+                if url.host_str() != Some("127.0.0.1") {
+                    bail!("Tunnel endpoint must be loopback");
+                }
+                let response = security::client(&peer.fingerprint)?
+                    .get(format!("{address}/"))
+                    .timeout(std::time::Duration::from_secs(3))
+                    .send()
+                    .await?;
+                drop(response);
+                e.temporary_routes
+                    .lock()
+                    .unwrap()
+                    .insert(id.clone(), address.into());
+            } else {
+                e.temporary_routes.lock().unwrap().remove(&id);
+            }
+            e.local_routes.lock().unwrap().remove(&id);
+            Ok(json!({"ok":true}))
+        }
+        "playbackOffer" => e.playback_offer(&id, s.body).await,
+        "playbackControl" => e.playback_remote_control(&id, &s.body),
+        "playbackState" => e.playback_state(&id, &s.body),
         "pairRequest" => {
             if !s.body["pairToken"].is_null()
                 && s.body["pairToken"].as_str() != Some(e.qr_token.as_str())
@@ -262,7 +290,9 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
                 e.learn_device(&device);
             }
             e.online.lock().unwrap().insert(id, now());
-            Ok(json!({"protocol":1,"device":e.current_device()}))
+            Ok(
+                json!({"protocol":1,"capabilities":{"playback":1,"nativeFeedback":1},"device":e.current_device()}),
+            )
         }
         "offer" => e.receive_offer(&id, s.body).await,
         "status" => {
@@ -511,6 +541,23 @@ pub fn discovery(e: Arc<Engine>, port: u16) -> Result<()> {
                 });
             }
         }
+    });
+    Ok(())
+}
+
+// Only bearer-scoped playback reads are exposed without TLS, and only on loopback.
+pub async fn serve_local_media(e: Arc<Engine>, listener: TcpListener) -> Result<()> {
+    let router = Router::new()
+        .route("/playback-media/{token}", get(crate::playback::local_media))
+        .with_state(e.clone());
+    let listener = tokio::net::TcpListener::from_std(listener)?;
+    tokio::spawn(async move {
+        let mut stop = e.shutdown.subscribe();
+        let _ = axum::serve(listener, router)
+            .with_graceful_shutdown(async move {
+                let _ = stop.changed().await;
+            })
+            .await;
     });
     Ok(())
 }

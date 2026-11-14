@@ -22,7 +22,7 @@ export function SendComposer() {
 		snapshot,
 		selected,
 		setSelected,
-		setError,
+		setError, command,
 	} = useLyra();
 	const { s, colors } = useTheme();
 	const insets = useSafeAreaInsets();
@@ -232,6 +232,8 @@ export function SendComposer() {
 							>
 								<View style={{ flex: 1 }}>
 									<Text style={s.body}>{item.name}</Text>
+         {item.url&&<Button title="Play media URL" disabled={!selected||busy} onPress={()=>run(async()=>{await command({action:"playbackStart",peerId:selected,title:"Shared media",source:{kind:"remote-media",url:item.url}});closeComposer();})}/>}
+         {(item.kind === "media" || /\.(mp4|webm|mkv|mov|mp3|m4a|wav|ogg|flac)$/i.test(item.name)) && <Button title="Play on device" disabled={!selected||busy} onPress={()=>run(async()=>{await Native.playUriAsync(selected,item.uri,item.name);closeComposer();})}/>}
 									{item.size !== undefined && (
 										<Text style={s.small}>{bytes(item.size)}</Text>
 									)}

@@ -22,6 +22,8 @@ const crypto = require("node:crypto");
 if (process.env.LYRA_TEST_DATA_DIR && !app.isPackaged)
 	app.setPath("userData", path.resolve(process.env.LYRA_TEST_DATA_DIR));
 const viewerWindows = new Set();
+const viewerGeometry = new WeakMap();
+const playbackNotices = new Set();
 let localEnginePin;
 let window,
 	tray,
@@ -32,6 +34,7 @@ let window,
 	pendingFiles = [],
 	lastEvent = 0;
 app.setName("Lyra");
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 if (process.platform === "linux") app.setDesktopName("lyra.desktop");
 if (process.platform === "win32") app.setAppUserModelId("app.lyra.share");
 const waiting = new Map();
@@ -41,6 +44,8 @@ const {selectionStore,TEXT_LIMIT,textBytes}=require("./selection.cjs");
 const selectionDirectory=path.join(app.getPath("userData"),"sources");
 const selections=selectionStore(selectionDirectory);
 function approveContent(item){approvedFiles.add(item.path);contentMetadata.set(item.path,item);return item;}
+const accessory = require("./accessory.cjs").createAccessory({command});
+const usb = require("./usb.cjs").createUsb({command});
 let serial = 0;
 const lock = app.requestSingleInstanceLock();
 if (!lock) app.quit();
@@ -271,6 +276,18 @@ async function makeWindow() {
 	window.webContents.on("did-create-window", (child, details) => {
 		viewerWindows.add(child);
 		child.setMenu(null);
+        const notifyPresentation = () => child.webContents.send("lyra:presentation", child.isFullScreen());
+        child.on("enter-full-screen", notifyPresentation);
+        child.on("leave-full-screen", notifyPresentation);
+        child.webContents.on("before-input-event", (event, input) => {
+            if (input.type !== "keyDown" || input.isAutoRepeat) return;
+            if (input.key === "F11" || (input.key === "Escape" && child.isFullScreen())) {
+                event.preventDefault();
+                const entering=input.key === "F11" && !child.isFullScreen();
+                if(!entering)void child.webContents.executeJavaScript("document.fullscreenElement ? document.exitFullscreen() : undefined").catch(()=>{});
+                child.setFullScreen(entering);
+            }
+        });
 		child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 		child.webContents.on("will-navigate", (event, url) => {
 			if (url !== details.url) event.preventDefault();
@@ -334,7 +351,8 @@ const allowed = new Set([
 	"approvePair",
 	"rejectPair",
 	"unpair",
-	"setAutoAccept", "setPeerNetwork", "setScreenApproval", "checkPeerConnection", "resolveScreenTarget",
+	"playbackStart", "playbackAccept", "playbackControl", "playbackReport", "peerCapabilities",
+    "setAutoAccept", "setPeerNetwork", "setScreenApproval", "checkPeerConnection", "resolveScreenTarget",
 	"send",
 	"resume",
 	"acceptTransfer",
@@ -344,10 +362,20 @@ const allowed = new Set([
 ipcMain.handle("lyra:command", async (event, cmd) => {
 	if (event.sender !== window?.webContents || !cmd || !allowed.has(cmd.action))
 		throw new Error("Invalid command");
+	if (cmd.action === "playbackStart" && cmd.source?.kind === "peer-media" && !approvedFiles.has(cmd.source.path)) throw new Error("Choose this media before playing it");
 	if (cmd.action === "send" && !approvedFiles.has(cmd.path))
 		throw new Error("Choose this file before sending it");
 	if(cmd.action === "send") {const item=contentMetadata.get(cmd.path);cmd={...cmd,kind:item?.kind??"file",name:item?.name??path.basename(cmd.path)};}
 	return command(cmd);
+});
+ipcMain.handle("lyra:usb",async(event,value)=>{checkSender(event);if(value?.action==="accessoryList")return {devices:accessory.list(),connection:accessory.status()};if(value?.action==="accessoryConnect"){await usb.disconnect(value.peerId);return accessory.connect(value.peerId,value.id);}if(value?.action==="accessoryDisconnect")return accessory.disconnect();if(value?.action==="list")return {devices:await usb.list(),...usb.status()};if(value?.action==="connect"){if(accessory.status()?.peerId===value.peerId)await accessory.disconnect();return usb.connect(value.peerId,value.serial);}if(value?.action==="disconnect")return usb.disconnect(value.peerId);if(value?.action==="mirror")return usb.mirror(value.serial);throw new Error("Unknown USB action");});
+ipcMain.handle("lyra:playback",async(event,cmd)=>{
+ const target=chromeSender(event);if(!viewerWindows.has(target))throw new Error("Viewer only");
+ const id=new URL(target.webContents.getURL()).searchParams.get("playback");
+ if(!id)throw new Error("Playback viewer only");
+ if(cmd?.action==="playbackSnapshot")return (await command({action:"snapshot"})).playback.filter(s=>s.id===id);
+ if(!["playbackControl","playbackReport"].includes(cmd?.action)||cmd.id!==id)throw new Error("Invalid playback command");
+ return command(cmd);
 });
 function checkSender(event) {
 	if (event.sender !== window?.webContents) throw new Error("Invalid window");
@@ -449,7 +477,7 @@ ipcMain.handle("lyra:chrome-info", (event) => {
 				.trim();
 			if (layout.split(":")[0].includes("close")) side = "left";
 		} catch {}
-	return { side, platform: process.platform, maximized: target.isMaximized(), label: require('../package.json').lyraRelease.label };
+	return { side, platform: process.platform, maximized: target.isMaximized(), fullscreen: target.isFullScreen(), label: require('../package.json').lyraRelease.label };
 });
 ipcMain.handle("lyra:window-action", (event, action) => {
 	const target = chromeSender(event);
@@ -457,11 +485,17 @@ ipcMain.handle("lyra:window-action", (event, action) => {
 	else if (action === "minimize") target.minimize();
 	else if (action === "maximize")
 		target.isMaximized() ? target.unmaximize() : target.maximize();
-	else throw new Error("Unknown window action");
+	else if (action === "fullscreen" && viewerWindows.has(target)) target.setFullScreen(!target.isFullScreen());
+    else if (action === "exitFullscreen" && viewerWindows.has(target)) {
+        void target.webContents.executeJavaScript("document.fullscreenElement ? document.exitFullscreen() : undefined").catch(()=>{});
+        target.setFullScreen(false);
+    }
+    else throw new Error("Unknown window action");
 });
 ipcMain.handle("lyra:viewer-size", (event, value) => {
 	const target = chromeSender(event);
 	if (!viewerWindows.has(target)) throw new Error("Viewer only");
+	if (target.isFullScreen() || target.isMaximized()) return;
 	const { width, height, phone, insetX = 18, insetY = 76 } = value || {};
 	if (
 		!Number.isFinite(width) ||
@@ -473,7 +507,10 @@ ipcMain.handle("lyra:viewer-size", (event, value) => {
 		![insetX, insetY].every((n) => Number.isFinite(n) && n >= 0 && n <= 512)
 	)
 		return;
-	const { screen } = require("electron");
+	const geometry=`${width}:${height}:${phone === true}`;
+    if(viewerGeometry.get(target)===geometry)return;
+    viewerGeometry.set(target,geometry);
+    const { screen } = require("electron");
 	const current = target.getBounds();
 	const area = screen.getDisplayMatching(current).workArea;
 	const ratio = width / height;
@@ -546,6 +583,12 @@ app
 					advertisedHost = host;
 				}
 				const s = await command({ action: "snapshot" });
+                const incoming=new Set((s.playback??[]).filter(p=>p.status==="incoming").map(p=>p.id));
+                for(const id of playbackNotices)if(!incoming.has(id))playbackNotices.delete(id);
+                for(const session of s.playback??[])if(session.status==="incoming"&&!playbackNotices.has(session.id)){
+                    playbackNotices.add(session.id);
+                    if(Notification.isSupported()){const notice=new Notification({title:"Playback request",body:session.title});notice.on("click",()=>{window.show();window.focus();});notice.show();}
+                }
                 // Keep prepared archives for resume; remove only app-owned sources
                 // once every transfer using them has reached a terminal state.
                 for(const source of new Set(s.transfers.map(t=>t.source).filter(Boolean))){
@@ -589,7 +632,9 @@ app
 		quit = true;
 		app.quit();
 	});
-app.on("before-quit", () => {
+let stoppingUsb = false;
+app.on("before-quit", (event) => {
+    if (!stoppingUsb) { event.preventDefault(); stoppingUsb=true; void accessory.disconnect().catch(()=>{}).then(()=>usb.close()).finally(()=>app.quit()); return; }
 	quit = true;
  airplay.stop();airplayReceiver.stop();
 	engine?.stdin.end();

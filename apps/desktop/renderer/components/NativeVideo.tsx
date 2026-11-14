@@ -1,15 +1,22 @@
 import { useEffect, useRef } from "react";
 export function NativeVideo({
 	url,
+	onFeedback,
 	paused,
 	fit,
 	onSize,
 	onError,
 	onEnded,
-    inferDimensions = false,
+	inferDimensions = false,
 }: {
 	url: string;
-    inferDimensions?: boolean;
+	onFeedback?: (value: {
+		keyframe?: boolean;
+		congested?: boolean;
+		decodeQueue?: number;
+		lagMs?: number;
+	}) => void;
+	inferDimensions?: boolean;
 	paused: boolean;
 	fit: boolean;
 	onSize: (width: number, height: number) => void;
@@ -28,9 +35,39 @@ export function NativeVideo({
 		let previous = "";
 		let newest: VideoFrame | undefined;
 		let animation = 0;
+		let audio: AudioContext | undefined;
+		let audioUntil = 0;
+		let clock: { pts: number; at: number } | undefined;
+		let feedbackAt = 0;
+		let jitterMs = 0;
+		let dropped = 0;
+		const feedback = (congested: boolean, keyframe = false, lagMs = 0) => {
+			if (performance.now() - feedbackAt < 750) return;
+			feedbackAt = performance.now();
+			onFeedback?.({
+				congested,
+				keyframe,
+				decodeQueue: decoder?.decodeQueueSize ?? 0,
+				lagMs,
+			});
+			const node = canvas.current;
+			if (node) {
+				node.dataset.droppedFrames = String(dropped);
+				node.dataset.decodeQueue = String(decoder?.decodeQueueSize ?? 0);
+				node.dataset.relativeLagMs = String(Math.round(lagMs));
+			}
+		};
 		const paint = () => {
 			animation = 0;
 			const frame = newest;
+			if (
+				frame &&
+				clock &&
+				performance.now() < clock.at + (frame.timestamp - clock.pts) / 1000
+			) {
+				animation = requestAnimationFrame(paint);
+				return;
+			}
 			newest = undefined;
 			if (!frame) return;
 			try {
@@ -68,7 +105,11 @@ export function NativeVideo({
 						frame.close();
 						return;
 					}
-					newest?.close();
+					if (newest) {
+						newest.close();
+						dropped++;
+					}
+
 					newest = frame;
 					if (!animation) animation = requestAnimationFrame(paint);
 				},
@@ -97,13 +138,58 @@ export function NativeVideo({
 					if (pending.length < 24 + length) break;
 					const timestamp = Number(h.getBigUint64(4));
 					const flags = h.getUint32(12);
-					const width = h.getUint32(16),
-						height = h.getUint32(20);
 					const data = pending.slice(24, 24 + length);
 					pending = pending.slice(24 + length);
+					if (flags & 256) {
+						if (
+							!pause.current &&
+							length % 4 === 0 &&
+							h.getUint32(16) === 48000 &&
+							h.getUint32(20) === 2
+						) {
+							audio ??= new AudioContext({ sampleRate: 48000 });
+							void audio.resume();
+							clock ??= { pts: timestamp, at: performance.now() + jitterMs };
+							const samples = length / 4;
+							const audioBuffer = audio.createBuffer(2, samples, 48000);
+							const view = new DataView(
+								data.buffer,
+								data.byteOffset,
+								data.length,
+							);
+							for (let channel = 0; channel < 2; channel++) {
+								const out = audioBuffer.getChannelData(channel);
+								for (let i = 0; i < samples; i++)
+									out[i] = view.getInt16(i * 4 + channel * 2, true) / 32768;
+							}
+							const due =
+								audio.currentTime +
+								(clock.at +
+									(timestamp - clock.pts) / 1000 -
+									performance.now()) /
+									1000;
+							if (
+								due >= audio.currentTime - 0.12 &&
+								audioUntil < audio.currentTime + 0.2
+							) {
+								const source = audio.createBufferSource();
+								source.buffer = audioBuffer;
+								source.connect(audio.destination);
+								const at = Math.max(audio.currentTime, due);
+								source.start(at);
+								audioUntil = at + audioBuffer.duration;
+							}
+						}
+						continue;
+					}
+					const width = h.getUint32(16),
+						height = h.getUint32(20);
+
 					if (!width || !height || width > 8192 || height > 8192)
 						throw new Error("Invalid native frame dimensions");
 					if (flags & 2) {
+						jitterMs = flags & 512 ? 40 : 0;
+						clock = undefined;
 						if (
 							config?.codedWidth === width &&
 							config?.codedHeight === height &&
@@ -133,7 +219,9 @@ export function NativeVideo({
 						}
 						config = {
 							codec,
-							...(inferDimensions ? {} : {codedWidth: width, codedHeight: height}),
+							...(inferDimensions
+								? {}
+								: { codedWidth: width, codedHeight: height }),
 							optimizeForLatency: true,
 							hardwareAcceleration: "prefer-hardware",
 						};
@@ -141,7 +229,9 @@ export function NativeVideo({
 						if (!supported.supported) {
 							config = {
 								codec,
-								...(inferDimensions ? {} : {codedWidth: width, codedHeight: height}),
+								...(inferDimensions
+									? {}
+									: { codedWidth: width, codedHeight: height }),
 								optimizeForLatency: true,
 							};
 						}
@@ -152,21 +242,23 @@ export function NativeVideo({
 					}
 					const key = !!(flags & 1);
 					if (!config) continue;
-					// Network reads often contain several frames. Let the native decoder
-					// drain that burst instead of discarding every GOP at two frames.
-					if (decoder.decodeQueueSize >= 4) {
-						await new Promise<void>((resolve) => {
-							const done = () => {
-								clearTimeout(timer);
-								decoder?.removeEventListener("dequeue", done);
-								resolve();
-							};
-							const timer = setTimeout(done, 100);
-							decoder!.addEventListener("dequeue", done, { once: true });
-						});
-						if (abort.signal.aborted) return;
-					}
-					if (decoder.decodeQueueSize > 12) waiting = true;
+					if (flags & 2) clock = undefined;
+					clock ??= { pts: timestamp, at: performance.now() + jitterMs };
+					const lagMs =
+						performance.now() - (clock.at + (timestamp - clock.pts) / 1000);
+					if (lagMs < -200)
+						clock = { pts: timestamp, at: performance.now() + jitterMs };
+					if (lagMs > 160 || decoder.decodeQueueSize > 8) {
+						waiting = true;
+						newest?.close();
+						newest = undefined;
+						dropped++;
+						feedback(true, true, lagMs);
+						clock = { pts: timestamp, at: performance.now() + jitterMs };
+					} else feedback(false, false, Math.max(0, lagMs));
+					// Yield a short burst to the native decoder without a 100 ms read stall.
+					if (decoder.decodeQueueSize >= 4)
+						await new Promise((resolve) => setTimeout(resolve, 0));
 					if (waiting && !key) continue;
 					if (waiting) {
 						decoder.reset();
@@ -201,6 +293,7 @@ export function NativeVideo({
 		});
 		return () => {
 			abort.abort();
+			void audio?.close();
 			cancelAnimationFrame(animation);
 			newest?.close();
 			newest = undefined;

@@ -113,7 +113,7 @@ export function ScreenPlayer() {
 						{info && (
 							<Text selectable style={[s.small, { marginTop: 10 }]}>
 								{screen.stats
-									? `${screen.stats.width} × ${screen.stats.height} · ${Math.round(screen.stats.fps)} fps · ${(screen.stats.bitrate / 1e6).toFixed(1)} Mbps\n${screen.stats.codec || "Unknown codec"} · ${screen.stats.encoder || "Encoder not reported"}\nEncode ${screen.stats.encodeMs < 0 ? "not reported" : screen.stats.encodeMs.toFixed(1)} ms/frame · Limitation: ${screen.stats.limitation || "not reported"}`
+									? `${screen.stats.width} × ${screen.stats.height} · ${Math.round(screen.stats.fps)} fps · ${(screen.stats.bitrate / 1e6).toFixed(1)} Mbps\n${screen.stats.codec || "Unknown codec"} · ${screen.stats.encoder || "Encoder not reported"}\nEncode ${screen.stats.encodeMs < 0 ? "not reported" : screen.stats.encodeMs.toFixed(1)} ms/frame · Limitation: ${screen.stats.limitation || "not reported"}\nQueue age ${screen.stats.queueAgeMs ?? "?"} ms · Dropped ${screen.stats.dropped ?? "?"} · Audio ${screen.stats.audio ? "on" : "off"}`
 									: "Waiting for stream statistics…"}
 							</Text>
 						)}
