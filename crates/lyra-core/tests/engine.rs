@@ -620,3 +620,331 @@ async fn disabled_overlay_is_never_probed_and_enabled_failure_is_bounded() {
     assert!(start.elapsed() < std::time::Duration::from_secs(2));
     a.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn playback_original_ranges_approval_control_and_revocation() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "Source", &security::random_key()).await;
+    let b = engine(&db, "Player", &security::random_key()).await;
+    let pair = a
+        .command(json!({"action":"pair","device":b.device}))
+        .await
+        .unwrap();
+    let pair_id = pair["id"].as_str().unwrap();
+    b.command(json!({"action":"approvePair","id":pair_id}))
+        .await
+        .unwrap();
+    let p = a.journal.lock().unwrap().pairings[pair_id].clone();
+    a.finish_pair(p).await.unwrap();
+    let path = da.path().join("movie.mp4");
+    let original: Vec<u8> = (0..200000).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&path, &original).unwrap();
+    let offer=a.command(json!({"action":"playbackStart","peerId":b.device.id,"title":"movie.mp4","source":{"kind":"peer-media","path":path}})).await.unwrap();
+    let id = offer["id"].as_str().unwrap();
+    let pending = b.snapshot();
+    assert_eq!(pending["playback"][0]["status"], "incoming");
+    assert!(pending["playback"][0]["url"].is_null());
+    assert!(pending["playback"][0]["source"].is_null());
+    assert!(b
+        .command(json!({"action":"playbackControl","id":id,"command":"play"}))
+        .await
+        .is_err());
+    b.command(json!({"action":"playbackAccept","id":id}))
+        .await
+        .unwrap();
+    let ready = b.snapshot();
+    let url = ready["playback"][0]["url"].as_str().unwrap();
+    let client = reqwest::Client::new();
+    let response = client
+        .get(url)
+        .header("Range", "bytes=123-9999")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 206);
+    assert_eq!(response.headers()["content-range"], "bytes 123-9999/200000");
+    assert_eq!(
+        response.bytes().await.unwrap().as_ref(),
+        &original[123..10000]
+    );
+    let response = client.head(url).send().await.unwrap();
+    assert_eq!(
+        response.headers()["content-length"],
+        original.len().to_string()
+    );
+    assert_eq!(
+        client
+            .get(url)
+            .header("Range", "bytes=200000-")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        416
+    );
+    a.command(json!({"action":"playbackControl","id":id,"command":"seek","position":42}))
+        .await
+        .unwrap();
+    let state = b.snapshot();
+    assert_eq!(state["playback"][0]["position"], 42.0);
+    assert_eq!(state["playback"][0]["command"], "seek");
+    assert!(
+        b.command(
+            json!({"action":"playbackReport","id":id,"status":"playing","position":0,"revision":1})
+        )
+        .await
+        .unwrap()["stale"]
+            == true
+    );
+    let revision = state["playback"][0]["revision"].clone();
+    b.command(json!({"action":"playbackReport","id":id,"status":"playing","position":42,"duration":120,"revision":revision})).await.unwrap();
+    assert_eq!(a.snapshot()["playback"][0]["status"], "playing");
+    a.command(json!({"action":"playbackControl","id":id,"command":"volume","volume":0.3}))
+        .await
+        .unwrap();
+    assert_eq!(b.snapshot()["playback"][0]["volume"], 0.3);
+    b.revoke(&a.device.id, false);
+    assert_eq!(client.get(url).send().await.unwrap().status(), 403);
+    assert!(b.snapshot()["playback"].as_array().unwrap().is_empty());
+    a.stop();
+    b.stop();
+}
+
+async fn playback_stress_pair() -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    Arc<Engine>,
+    Arc<Engine>,
+) {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "Stress source", &security::random_key()).await;
+    let b = engine(&db, "Stress player", &security::random_key()).await;
+    let pair = a
+        .command(json!({"action":"pair","device":b.device}))
+        .await
+        .unwrap();
+    let id = pair["id"].as_str().unwrap();
+    b.command(json!({"action":"approvePair","id":id}))
+        .await
+        .unwrap();
+    let pending = a.journal.lock().unwrap().pairings[id].clone();
+    a.finish_pair(pending).await.unwrap();
+    (da, db, a, b)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn playback_stress_reordered_controls_and_atomic_validation() {
+    let (da, _db, a, b) = playback_stress_pair().await;
+    let path = da.path().join("stress.mp4");
+    std::fs::write(&path, b"original media").unwrap();
+    let offer=a.command(json!({"action":"playbackStart","peerId":b.device.id,"source":{"kind":"peer-media","path":path}})).await.unwrap();
+    let id = offer["id"].as_str().unwrap();
+    b.command(json!({"action":"playbackAccept","id":id}))
+        .await
+        .unwrap();
+    for burst in 0..100 {
+        let seq = 10 * burst + 10;
+        b.playback_remote_control(
+            &a.device.id,
+            &json!({"sessionId":id,"seq":seq,"command":"play"}),
+        )
+        .unwrap();
+        b.playback_remote_control(
+            &a.device.id,
+            &json!({"sessionId":id,"seq":seq-1,"command":"seek","position":burst as f64}),
+        )
+        .unwrap();
+        b.playback_remote_control(
+            &a.device.id,
+            &json!({"sessionId":id,"seq":seq-2,"command":"volume","volume":0.25}),
+        )
+        .unwrap();
+        b.playback_remote_control(
+            &a.device.id,
+            &json!({"sessionId":id,"seq":seq-3,"command":"pause"}),
+        )
+        .unwrap();
+        let s = b.snapshot()["playback"][0].clone();
+        assert_eq!(s["position"], burst as f64, "Reordered seek was lost");
+        assert_eq!(s["volume"], 0.25, "Reordered volume was lost");
+        assert_eq!(s["playWhenReady"], true, "Older pause undid newer play");
+        assert_eq!(s["seekPosition"], burst as f64);
+        assert!(s["seekRevision"].as_u64().unwrap() > 0);
+    }
+    assert!(b
+        .playback_remote_control(
+            &a.device.id,
+            &json!({"sessionId":id,"seq":9999,"command":"seek","position":-1})
+        )
+        .is_err());
+    b.playback_remote_control(
+        &a.device.id,
+        &json!({"sessionId":id,"seq":1001,"command":"pause"}),
+    )
+    .unwrap();
+    assert_eq!(
+        b.snapshot()["playback"][0]["playWhenReady"],
+        false,
+        "Invalid control poisoned sequence tracking"
+    );
+    let before = a.snapshot()["playback"][0].clone();
+    assert!(a
+        .playback_state(
+            &b.device.id,
+            &json!({"sessionId":id,"revision":9999,"status":"playing","position":-1})
+        )
+        .is_err());
+    assert_eq!(
+        a.snapshot()["playback"][0],
+        before,
+        "Invalid player state partially mutated a session"
+    );
+    a.stop();
+    b.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn playback_stress_session_churn_and_parallel_ranges() {
+    let (da, _db, a, b) = playback_stress_pair().await;
+    let path = da.path().join("stress.mp4");
+    let data: Vec<u8> = (0..4 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&path, &data).unwrap();
+    let client = reqwest::Client::new();
+    for cycle in 0..100 {
+        let offer=a.command(json!({"action":"playbackStart","peerId":b.device.id,"source":{"kind":"peer-media","path":path}})).await.unwrap_or_else(|e|panic!("Start failed after {cycle} completed sessions: {e}"));
+        let id = offer["id"].as_str().unwrap();
+        b.command(json!({"action":"playbackAccept","id":id}))
+            .await
+            .unwrap();
+        let url = b.snapshot()["playback"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == id)
+            .unwrap()["url"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        if cycle % 10 == 0 {
+            let mut tasks = tokio::task::JoinSet::new();
+            for n in 0..32 {
+                let c = client.clone();
+                let u = url.clone();
+                tasks.spawn(async move {
+                    let start = n * 8192;
+                    let r = c
+                        .get(u)
+                        .header("Range", format!("bytes={start}-{}", start + 262143))
+                        .send()
+                        .await
+                        .unwrap();
+                    assert_eq!(r.status(), 206);
+                    (start, r.bytes().await.unwrap())
+                });
+            }
+            while let Some(result) = tasks.join_next().await {
+                let (start, bytes) = result.unwrap();
+                assert_eq!(&bytes[..], &data[start..start + 262144]);
+            }
+        }
+        b.command(json!({"action":"playbackControl","id":id,"command":"stop"}))
+            .await
+            .unwrap();
+        assert_eq!(client.get(&url).send().await.unwrap().status(), 403);
+        b.command(json!({"action":"playbackControl","id":id,"command":"stop"}))
+            .await
+            .unwrap();
+    }
+    a.stop();
+    b.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn playback_stress_offline_stop_revokes_resources_and_extreme_revision_is_rejected() {
+    let (da, _db, a, b) = playback_stress_pair().await;
+    let path = da.path().join("stress.mp4");
+    std::fs::write(&path, b"private media").unwrap();
+    let offer=a.command(json!({"action":"playbackStart","peerId":b.device.id,"source":{"kind":"peer-media","path":path}})).await.unwrap();
+    let id = offer["id"].as_str().unwrap();
+    b.command(json!({"action":"playbackAccept","id":id}))
+        .await
+        .unwrap();
+    assert!(a
+        .playback_state(
+            &b.device.id,
+            &json!({"sessionId":id,"revision":u64::MAX,"status":"playing"})
+        )
+        .is_err());
+    assert_eq!(a.playback.lock().unwrap().resources.len(), 1);
+    let port = reqwest::Url::parse(&b.device.address)
+        .unwrap()
+        .port()
+        .unwrap();
+    b.stop();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    a.command(json!({"action":"playbackControl","id":id,"command":"stop"}))
+        .await
+        .unwrap();
+    assert!(a.playback.lock().unwrap().resources.is_empty());
+    assert!(a.snapshot()["playback"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|s| s["status"] == "stopped"));
+    // A receiver that reconnects after the source discarded its stopped session
+    // must learn that playback was revoked, rather than continue from cached data.
+    a.playback.lock().unwrap().sessions.clear();
+    let revision = b.snapshot()["playback"][0]["revision"].clone();
+    b.command(json!({"action":"playbackReport","id":id,"status":"playing","position":1,"duration":30,"revision":revision})).await.unwrap();
+    assert_eq!(b.snapshot()["playback"][0]["status"], "stopped");
+    a.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn playback_stress_revocation_interrupts_an_existing_media_response() {
+    let (da, _db, a, b) = playback_stress_pair().await;
+    let path = da.path().join("large.mp4");
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(64 * 1024 * 1024)
+        .unwrap();
+    let offer=a.command(json!({"action":"playbackStart","peerId":b.device.id,"source":{"kind":"peer-media","path":path}})).await.unwrap();
+    let id = offer["id"].as_str().unwrap();
+    b.command(json!({"action":"playbackAccept","id":id}))
+        .await
+        .unwrap();
+    let url = b.snapshot()["playback"][0]["url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let client = reqwest::Client::new();
+    let mut response = client.get(&url).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    let mut received = response.chunk().await.unwrap().unwrap().len();
+    b.revoke(&a.device.id, false);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while let Ok(Some(chunk)) = response.chunk().await {
+            received += chunk.len();
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        received < 64 * 1024 * 1024,
+        "Revoked receiver consumed the entire existing response: {received} bytes"
+    );
+    assert_eq!(client.get(url).send().await.unwrap().status(), 403);
+    a.stop();
+    b.stop();
+}

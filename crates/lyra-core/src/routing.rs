@@ -35,6 +35,11 @@ impl Engine {
         }
     }
     pub(crate) fn forget_local_route(&self, id: &str, address: &str) {
+        let mut temporary = self.temporary_routes.lock().unwrap();
+        if temporary.get(id).is_some_and(|a| a == address) {
+            temporary.remove(id);
+        }
+        drop(temporary);
         let mut routes = self.local_routes.lock().unwrap();
         if routes
             .get(id)
@@ -111,6 +116,15 @@ impl Engine {
         Ok(())
     }
     pub async fn route(&self, device: &Device) -> Result<String> {
+        if let Some(address) = self
+            .temporary_routes
+            .lock()
+            .unwrap()
+            .get(&device.id)
+            .cloned()
+        {
+            return Ok(address);
+        }
         let policy = self
             .journal
             .lock()

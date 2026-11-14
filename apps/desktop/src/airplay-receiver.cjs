@@ -147,7 +147,7 @@ function createReceiver({
 							"-pw",
 							password,
 							"-as",
-							"fakesink",
+							"autoaudiosink",
 							"-vrtp",
 							pipeline,
 						],

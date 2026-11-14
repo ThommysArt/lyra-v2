@@ -438,3 +438,16 @@ test("automatic approval of a view request still uses the platform capture path"
 	assert.equal(started, 1);
 	await controller.stop();
 });
+
+test("native feedback stays bound to the accepted peer and session", async () => {
+ const feedback:unknown[]=[];
+ const sender=new ScreenController({id:()=>"feedback-session",makePeer:()=>{throw Error("No WebRTC expected");},capture:async()=>{throw Error("No JS capture expected");},send:async()=>{},update:()=>{},nativeSender:{start:async()=>{},stop:async()=>{},feedback:async(id,value)=>{feedback.push({id,value});}}});
+ await sender.share("receiver");
+ await sender.receive("receiver",{sessionId:"feedback-session",type:"accept",target:{url:"https://127.0.0.1/upload",fingerprint:"pin"}});
+ await sender.receive("intruder",{sessionId:"feedback-session",type:"native-feedback",feedback:{keyframe:true}});
+ await sender.receive("receiver",{sessionId:"old-session",type:"native-feedback",feedback:{keyframe:true}});
+ assert.equal(feedback.length,0);
+ await sender.receive("receiver",{sessionId:"feedback-session",type:"native-feedback",feedback:{keyframe:true,congested:true}});
+ assert.deepEqual(feedback,[{id:"feedback-session",value:{keyframe:true,congested:true}}]);
+ await sender.stop();
+});

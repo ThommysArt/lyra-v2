@@ -28,12 +28,19 @@ export default function Settings() {
 			.then(setFolder)
 			.catch(() => {});
 	}, []);
-	const [advanced, setAdvanced] = useState(false);
+	const [captureOptions,setCaptureOptions]=useState({audio:false,quality:"responsive"});
+ useEffect(()=>{void Native.screenOptionsAsync("{}").then(v=>setCaptureOptions(JSON.parse(v))).catch(()=>{});},[]);
+ const [advanced, setAdvanced] = useState(false);
 	const [code, setCode] = useState(false);
 	const [link, setLink] = useState("");
 	return (
 		<Page title="Settings">
-			<Text style={s.label}>CONNECTIONS</Text>
+			<Text style={s.label}>USB ACCESSORY</Text><Text style={s.small}>Experimental connection without USB debugging. Start Accessory USB on the desktop and approve the Android accessory prompt.</Text><View style={s.actions}><Button title="Connect accessory" onPress={()=>run(async()=>{const state=JSON.parse(await Native.usbAccessoryAsync(true));if(state.error)throw new Error(state.error);})}/><Button title="Disconnect accessory" onPress={()=>run(()=>Native.usbAccessoryAsync(false))}/></View>
+            <Text style={s.label}>MIRRORING</Text>
+            <View style={s.row}><Text style={s.body}>Include permitted app audio</Text><Switch label="Include permitted app audio" value={captureOptions.audio} onValueChange={enabled=>run(async()=>{if(enabled&&!(await Native.requestScreenAudioAsync()).granted)throw new Error("Allow audio recording to capture permitted app playback");setCaptureOptions(JSON.parse(await Native.screenOptionsAsync(JSON.stringify({audio:enabled}))));})}/></View>
+            <View style={s.row}><Text style={s.body}>Higher resolution</Text><Switch label="Higher resolution" value={captureOptions.quality==="quality"} onValueChange={enabled=>run(async()=>setCaptureOptions(JSON.parse(await Native.screenOptionsAsync(JSON.stringify({quality:enabled?"quality":"responsive"})))) )}/></View>
+            <Text style={s.small}>Changes apply to the next mirror session. Responsive mode limits the long edge to 1280 pixels; higher resolution uses 1920. Audio captures permitted media and games, never the microphone.</Text>
+            <Text style={s.label}>CONNECTIONS</Text>
 			<View style={s.row}>
 				<View style={{ flex: 1, gap: 6 }}>
 					<Text style={s.h2}>Background connections</Text>

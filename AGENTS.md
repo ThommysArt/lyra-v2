@@ -4,6 +4,8 @@ After changing desktop behavior, UI, engine integration, or branding, build and 
 
 Verify the installed application and current release label. An isolated QA process or a successful package build does not prove that the user's running installation is updated. Preserve `~/.config/Lyra`, identity, and pairing records. Do not reset the profile to resolve an installation problem.
 
+Keep desktop GUI tests, installation verification, and test viewers off the user's workspace. On Linux, run them through `node scripts/with-qa-display.mjs <command> [args...]`, which uses a separate virtual display. Run desktop builds through this wrapper too, since they install and verify the application. Never focus test windows on the user's desktop or move them between the user's workspaces. When restoring the user's normal application after testing, launch it with `--hidden`.
+
 For packaging-only CI or explicit requests to avoid touching the local installation, use `LYRA_SKIP_LOCAL_INSTALL=1`. Installer-only changes can be applied with `pnpm install:desktop` using the already-built matching release.
 
 # UI conventions

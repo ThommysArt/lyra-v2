@@ -1,9 +1,11 @@
+import { useViewerPresentation } from "./useViewerPresentation";
 import { useEffect, useState } from "react";
 import { Chrome } from "./Chrome";
 import { Button } from "./ui/button";
 import { NativeVideo } from "./NativeVideo";
 import { useViewerFrame } from "./useViewerFrame";
 export function AirPlayViewer() {
+ const presentation = useViewerPresentation();
 	const [info, setInfo] = useState({
 		state: "listening",
 		name: "Lyra AirPlay",
@@ -40,6 +42,10 @@ export function AirPlayViewer() {
 	}, []);
 	return (
 		<div
+            onPointerMove={presentation.wake}
+            onFocusCapture={presentation.wake}
+            data-fullscreen={presentation.fullscreen}
+            data-controls={presentation.controls}
 			className={`viewer-shell airplay-viewer phone-viewer ${landscape ? "landscape" : ""}`}
 		>
 			<Chrome title="AirPlay screen" />
@@ -54,7 +60,7 @@ export function AirPlayViewer() {
 				<Button
 					variant="outline"
 					size="sm"
-					onClick={() => void document.documentElement.requestFullscreen()}
+					onClick={presentation.toggle}
 				>
 					Fullscreen
 				</Button>

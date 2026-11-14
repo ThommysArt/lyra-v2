@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
  <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.RECORD_AUDIO"/>
  <uses-permission android:name="android.permission.WAKE_LOCK"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK"/>
@@ -10,7 +11,12 @@
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
  <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
- <application>
+ <uses-feature android:name="android.hardware.usb.accessory" android:required="false"/>
+ <application android:networkSecurityConfig="@xml/lyra_network_security">
+ <receiver android:name="expo.modules.lyraengine.AccessoryPermission" android:exported="false"/>
+ <activity android:name="expo.modules.lyraengine.LyraAccessoryActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"><intent-filter><action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"/></intent-filter><meta-data android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" android:resource="@xml/lyra_accessory_filter"/></activity>
+ <service android:name="expo.modules.lyraengine.LyraRouteService" android:exported="true"><intent-filter><action android:name="android.media.MediaRouteProviderService"/></intent-filter></service>
+ <activity android:name="expo.modules.lyraengine.LyraPlaybackActivity" android:exported="false" android:configChanges="orientation|screenSize|uiMode" android:theme="@android:style/Theme.Material.NoActionBar"/>
  <activity android:name="expo.modules.lyraengine.LyraSelectionActivity" android:exported="false" android:excludeFromRecents="true" android:configChanges="orientation|screenSize|uiMode" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
  <activity android:name="expo.modules.lyraengine.LyraFolderActivity" android:exported="false" android:excludeFromRecents="true" android:configChanges="orientation|screenSize|uiMode" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
   <activity android:name="expo.modules.lyraengine.LyraCaptureActivity" android:exported="false" android:excludeFromRecents="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
@@ -18,6 +24,6 @@
   <service android:name="expo.modules.lyraengine.LyraService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
   <service android:name="expo.modules.lyraengine.LyraTile" android:exported="true" android:icon="@android:drawable/stat_sys_upload" android:label="Lyra" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"><intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter></service>
   <receiver android:name="expo.modules.lyraengine.LyraBoot" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter></receiver>
-  <activity android:name="expo.modules.lyraengine.LyraShareActivity" android:exported="true" android:label="Send with Lyra" android:theme="@android:style/Theme.Material.Light.Dialog.Alert"><intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="*/*"/></intent-filter><intent-filter><action android:name="android.intent.action.SEND_MULTIPLE"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="*/*"/></intent-filter></activity>
+  <activity android:name="expo.modules.lyraengine.LyraShareActivity" android:exported="true" android:label="Send with Lyra" android:theme="@style/Lyra.ShareDialog"><intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="*/*"/></intent-filter><intent-filter><action android:name="android.intent.action.SEND_MULTIPLE"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="*/*"/></intent-filter></activity>
  </application>
 </manifest>

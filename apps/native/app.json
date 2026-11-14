@@ -2,7 +2,7 @@
   "expo": {
     "name": "Lyra",
     "slug": "lyra-v2",
-    "version": "0.0.11",
+    "version": "0.0.13",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "lyra",
@@ -21,11 +21,10 @@
       "package": "app.lyra.share",
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
-        "android.permission.RECORD_AUDIO",
         "android.permission.BLUETOOTH"
       ],
       "allowBackup": false,
-      "versionCode": 12
+      "versionCode": 14
     },
     "web": {
       "bundler": "metro",
@@ -57,9 +56,9 @@
     "extra": {
       "lyraRelease": {
         "channel": "dev",
-        "version": "0.0.11",
-        "androidVersionCode": 12,
-        "label": "dev0.0.11"
+        "version": "0.0.13",
+        "androidVersionCode": 14,
+        "label": "dev0.0.13"
       }
     }
   }

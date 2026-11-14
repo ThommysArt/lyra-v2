@@ -1,0 +1,200 @@
+{
+  "release": "dev0.0.12",
+  "androidVersionCode": 13,
+  "checks": {
+    "rustUnit": 12,
+    "rustIntegration": 15,
+    "clippy": "passed with warnings denied",
+    "typescript": "desktop and native passed",
+    "screenSession": 10,
+    "desktopUnit": 8,
+    "usb": 5,
+    "nativeTextGuard": "passed",
+    "releaseLint": "passed"
+  },
+  "playback": {
+    "passed": true,
+    "checks": [
+      "Original H.264/AAC MP4 streams through pinned source TLS and local range proxy, plays unmuted",
+      "Remote pause, seek, volume and resume control the actual media player",
+      "Fullscreen button, Escape and F11 use square edge-to-edge presentation without window controls",
+      "Escape also exits DOM-initiated fullscreen",
+      "Stop closes playback and revokes the media resource"
+    ],
+    "errors": []
+  },
+  "nativeViewer": {
+    "passed": true,
+    "geometries": 4,
+    "checks": [
+      "decoded pixels and aspect ratio",
+      "windowed radii and transparent background",
+      "fresh-keyframe recovery after bursts",
+      "fullscreen without chrome or rounding",
+      "fullscreen immune to stream geometry changes",
+      "exact window bounds restored after fullscreen"
+    ]
+  },
+  "installedDesktop": {
+    "label": "dev0.0.12",
+    "sha256": "31c431eacf09e70d1c09ae8fc7b871a2dc58d136a285218ff58dd7b6ec2ce63b",
+    "identityPreserved": true,
+    "pairedDevicesPreserved": 3,
+    "packaged": true,
+    "nativeUsbBinding": "passed",
+    "rendererErrors": [],
+    "runningVerified": true
+  },
+  "android": {
+    "apkSha256": "4cdc9fe5b9a00b01b338c4f68a58e5a681ab65403c20edb861cf874c0c0184e9",
+    "nativeLibraries": 64,
+    "alignmentPassed": true,
+    "signatureVerified": true,
+    "signingCertificateSha256": "fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c",
+    "engineProvenance": {
+      "passed": true,
+      "apkSha256": "4cdc9fe5b9a00b01b338c4f68a58e5a681ab65403c20edb861cf874c0c0184e9",
+      "abis": {
+        "arm64-v8a": {
+          ".rodata": "3040932199aecbb8a58cdd92e0472b39cf9e00a16cd08811f754e8d7d3d28921",
+          ".text": "eec70cefc81efb57fe684931a2ccd57b860275e147cd6cf61182d493fd56c6c0"
+        },
+        "x86_64": {
+          ".rodata": "fd2f7e013dc7ab99b8ed1c34bb44ccc94c5d42b161b7465f46bb4a80d467443b",
+          ".text": "7da8a436a76dbb1dd0cdbbc4309d5be6db527bc10899764b3e02290cfc42edd6"
+        }
+      },
+      "newAndroidComponentsPresent": true
+    },
+    "newComponentsPresent": true,
+    "physicalDevice": "Pixel 6, Android 17, connected and authorized",
+    "installation": "Final staged APK installed successfully on physical Pixel 6, 2026-11-14 10:07:33, versionCode 13/dev0.0.12; original first-install timestamp and paired laptop preserved. Accessory playback and controls tested both directions.",
+    "lastVerifiedInstalledVersionCode": 13,
+    "firstInstallTimePreserved": "2026-11-11 12:09:08"
+  },
+  "hardwareAcceptance": "Physical Pixel 6: ADB USB and accessory USB media both directions, remote controls, native capture, appearance and fullscreen passed. Cable replug with debugging disabled remains untested.",
+  "limitations": [
+    "Only compatible remote-playback apps expose a route; arbitrary third-party content and DRM are not supported universally",
+    "Accessory USB is experimental and needs permission/driver acceptance",
+    "Desktop-to-Android WebRTC mirroring needs an ICE network route, including over USB tethering",
+    "Rapid seek then play can lose seek on polling receiver",
+    "Native stop may briefly show stream-ended error",
+    "Glass-to-glass latency, audible quality, permitted app audio, HLS/DASH and third-party routes need physical acceptance"
+  ],
+  "packages": [
+    {
+      "name": "Lyra-dev0.0.12-android-universal.apk",
+      "platform": "android",
+      "bytes": 175701073,
+      "sha256": "4cdc9fe5b9a00b01b338c4f68a58e5a681ab65403c20edb861cf874c0c0184e9"
+    },
+    {
+      "name": "Lyra-dev0.0.12-linux-x64.AppImage",
+      "platform": "linux",
+      "bytes": 141842129,
+      "sha256": "31c431eacf09e70d1c09ae8fc7b871a2dc58d136a285218ff58dd7b6ec2ce63b"
+    },
+    {
+      "name": "Lyra-dev0.0.12-linux-x64.deb",
+      "platform": "linux",
+      "bytes": 139573510,
+      "sha256": "f9a5f46e19b16a571db730219e43e56fb3e0a8450dd7f07b114a1b92c1fb5f42"
+    },
+    {
+      "name": "Lyra-dev0.0.12-linux-x64.tar.gz",
+      "platform": "linux",
+      "bytes": 143134467,
+      "sha256": "926839ce164e563fd4da27437992f45b9d7bc1a56348e00e8c1aeb772f9e13af"
+    }
+  ],
+  "pixel6": {
+    "testedApkSha256": "2d6521c0cbc117431205f839ce7e3bc552eb124403a5cbc3ed25691867a9cc4b",
+    "transport": "ADB USB, Wi-Fi off",
+    "appearance": "passed foreground/background/drawer and navigation",
+    "playback": "H264/AAC MP4 both directions; sequential play/pause/seek/volume/resume/stop passed",
+    "backgroundSourceRange": {
+      "status": 206,
+      "bytes": 2,
+      "afterStopStatus": 403
+    },
+    "mirroring": {
+      "transport": "ADB USB, Wi-Fi off",
+      "release": "dev0.0.12",
+      "source": "Local synthetic browser animation and visible counter",
+      "durationMs": 5000.20000000298,
+      "start": {
+        "droppedFrames": "102",
+        "decodeQueue": "0",
+        "relativeLagMs": "0",
+        "decodedFrames": "387",
+        "presentedTimestamp": "16255158963",
+        "presentedFrames": "282"
+      },
+      "end": {
+        "droppedFrames": "133",
+        "decodeQueue": "0",
+        "relativeLagMs": "0",
+        "decodedFrames": "537",
+        "presentedTimestamp": "16260055795",
+        "presentedFrames": "398"
+      },
+      "decoded": 150,
+      "presented": 116
+    },
+    "fullscreen": "square frame, no title strip, idle controls hidden, Escape and F11 passed",
+    "accessory": {
+      "phoneToLaptop": "Passed original H264/AAC MP4 playback and pause/seek/volume/resume/stop after reconnect",
+      "laptopToPhone": "Passed original H264/AAC MP4 playback and pause/seek/volume/resume/stop; previous HTTP 502 resolved",
+      "conditions": "Wi-Fi disabled; debugging remained enabled for automation; no ADB product tunnels",
+      "desktopDisconnect": {
+        "elapsedMs": 42,
+        "responsive": true,
+        "passed": true
+      },
+      "phoneDisconnect": "Passed; desktop connection status null and UI responsive",
+      "reconnect": "Passed after desktop disconnect and after phone disconnect",
+      "backgroundSourceRange": {
+        "status": 206,
+        "bytes": 2,
+        "afterStopStatus": 403
+      },
+      "mirroring": {
+        "transport": "Accessory USB, Wi-Fi off",
+        "release": "dev0.0.12",
+        "source": "Static physical Pixel 6 Lyra UI, native MediaProjection",
+        "durationMs": 5000.5,
+        "start": {
+          "droppedFrames": "0",
+          "decodeQueue": "0",
+          "relativeLagMs": "0",
+          "decodedFrames": "211",
+          "presentedTimestamp": "59179926714",
+          "presentedFrames": "210"
+        },
+        "end": {
+          "droppedFrames": "2",
+          "decodeQueue": "0",
+          "relativeLagMs": "3",
+          "decodedFrames": "269",
+          "presentedTimestamp": "59184978398",
+          "presentedFrames": "267"
+        },
+        "decoded": 58,
+        "presented": 57
+      },
+      "limitations": [
+        "One initial viewer sample decoded without presenting; a fresh explicitly focused viewer presented normally",
+        "No debugging-disabled or physical cable-removal test; no moving-video performance benchmark over accessory USB"
+      ],
+      "testedApkSha256": "4cdc9fe5b9a00b01b338c4f68a58e5a681ab65403c20edb861cf874c0c0184e9",
+      "testedDesktopSha256": "31c431eacf09e70d1c09ae8fc7b871a2dc58d136a285218ff58dd7b6ec2ce63b"
+    },
+    "deviceRestoration": {
+      "appearance": "light restored",
+      "wifi": "enabled and verified",
+      "accessory": "disconnected",
+      "activePlaybackSessions": 0
+    },
+    "testedDesktopSha256": "6839416125771d281c3fd62f68953abf2605dbdf858537be00578d34019e65c2"
+  }
+}

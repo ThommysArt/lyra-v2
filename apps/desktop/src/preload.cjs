@@ -2,6 +2,9 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("lyra", {
 	airplayReceiver: (value) => ipcRenderer.invoke("lyra:airplay-receiver",value),
  airplay: (value) => ipcRenderer.invoke("lyra:airplay", value),
+ usb: (value) => ipcRenderer.invoke("lyra:usb", value),
+ playback: (cmd) => ipcRenderer.invoke("lyra:playback", cmd),
+ onPresentation: (callback) => { const listener = (_event, value) => callback(value); ipcRenderer.on("lyra:presentation", listener); return () => ipcRenderer.removeListener("lyra:presentation", listener); },
  chromeInfo: () => ipcRenderer.invoke("lyra:chrome-info"),
 	windowAction: (action) => ipcRenderer.invoke("lyra:window-action", action),
 	viewerSize: (value) => ipcRenderer.invoke("lyra:viewer-size", value),

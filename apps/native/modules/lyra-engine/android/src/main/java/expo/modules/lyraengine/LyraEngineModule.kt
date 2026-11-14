@@ -56,6 +56,10 @@ object OpenSources {
 class LyraEngineModule:Module(){
  override fun definition()=ModuleDefinition {
   Name("LyraEngine")
+  AsyncFunction("usbAccessoryAsync"){connect:Boolean->if(connect)AccessoryBridge.request(appContext.reactContext!!)else{AccessoryBridge.stop();AccessoryBridge.status()}}
+  AsyncFunction("usbAccessoryStatusAsync"){AccessoryBridge.status()}
+  AsyncFunction("playUriAsync"){peer:String,uri:String,name:String->PlaybackSources.play(appContext.reactContext!!,peer,uri,name)}
+  AsyncFunction("openPlaybackAsync"){id:String->val snapshot=NativeBridge.call("snapshot");val sessions=snapshot.getJSONArray("playback");var approved=false;for(i in 0 until sessions.length()){val s=sessions.getJSONObject(i);if(s.optString("id")==id&&s.optString("direction")=="receive"&&s.optString("status") !in listOf("incoming","stopped"))approved=true};check(approved){"Approve playback first"};val context=appContext.reactContext!!;context.startActivity(Intent(context,LyraPlaybackActivity::class.java).putExtra("sessionId",id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));Unit}
   AsyncFunction("airplayAsync"){value:String,promise:Promise->AirPlaySender.command(appContext.reactContext!!,appContext.currentActivity,value,promise)}
   AsyncFunction("pickContentAsync"){kind:String,promise:Promise->Selection.pick(appContext.reactContext!!,appContext.currentActivity,kind,promise)}
   AsyncFunction("pasteContentAsync"){Selection.paste(appContext.reactContext!!)}
@@ -68,7 +72,10 @@ class LyraEngineModule:Module(){
   AsyncFunction("chooseReceiveFolderAsync"){promise:Promise->ReceiveFolder.choose(appContext.reactContext!!,appContext.currentActivity,promise)}
   AsyncFunction("resetReceiveFolderAsync"){appContext.reactContext!!.getSharedPreferences("lyra",0).edit().remove("receiveTree").commit();""}
 
-  AsyncFunction("startScreenAsync"){target:String,promise:Promise->NativeCapture.request(appContext.reactContext!!,appContext.currentActivity,target,promise)}
+  AsyncFunction("screenFeedbackAsync"){value:String->NativeCapture.service?.feedback(JSONObject(value));Unit}
+  AsyncFunction("requestScreenAudioAsync"){promise:Promise->Permissions.askForPermissionsWithPermissionsManager(appContext.permissions,promise,Manifest.permission.RECORD_AUDIO)}
+  AsyncFunction("screenOptionsAsync"){value:String->val prefs=appContext.reactContext!!.getSharedPreferences("lyra-capture",0);val options=JSONObject(value);if(options.has("audio"))prefs.edit().putBoolean("audio",options.getBoolean("audio")).apply();if(options.has("quality")){check(options.getString("quality") in listOf("responsive","quality"));prefs.edit().putString("quality",options.getString("quality")).apply()};JSONObject().put("audio",prefs.getBoolean("audio",false)).put("quality",prefs.getString("quality","responsive")).toString()}
+  AsyncFunction("startScreenAsync"){target:String,promise:Promise->val context=appContext.reactContext!!;val prefs=context.getSharedPreferences("lyra-capture",0);val value=JSONObject(target).put("captureAudio",prefs.getBoolean("audio",false)).put("quality",prefs.getString("quality","responsive"));NativeCapture.request(context,appContext.currentActivity,value.toString(),promise)}
   AsyncFunction("stopScreenAsync"){sessionId:String->NativeCapture.cancel(appContext.reactContext!!,sessionId);Unit}
   AsyncFunction("screenStatusAsync"){NativeCapture.status()}
   AsyncFunction("requestPermissionsAsync"){promise:Promise->

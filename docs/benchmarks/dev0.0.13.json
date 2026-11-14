@@ -1,0 +1,270 @@
+{
+  "release": "dev0.0.13",
+  "androidVersionCode": 14,
+  "baselineCommit": "5c204fbe6d29a00c6ad0cf9955f6df082e954c24",
+  "recordedAt": "2026-11-14T13:52:09.015960+00:00",
+  "checks": {
+    "rustUnit": 13,
+    "rustIntegration": 19,
+    "clippy": "passed, warnings denied",
+    "typescript": "desktop and native passed",
+    "usbUnit": 10,
+    "screenSession": 10,
+    "nativeTextGuard": "passed",
+    "androidReleaseBuild": "passed"
+  },
+  "engineStress": {
+    "sessionCycles": 100,
+    "verifiedRanges": 320,
+    "rangeBytesEach": 262144,
+    "verifiedPayloadMiB": 80,
+    "reorderedControls": 400,
+    "queuePackets": 100000,
+    "inflightRevocationMiB": 64,
+    "malformedUsbCases": 112,
+    "queuedUsbAttempts": 200,
+    "simulatedUsbReconnects": 100
+  },
+  "desktopPlayback": {
+    "passed": true,
+    "checks": [
+      "Original H.264/AAC MP4 streams through pinned source TLS and local range proxy, plays unmuted",
+      "Remote pause, seek, volume and resume control the actual media player",
+      "150 rapid controls in 25 seek/pause/volume and seek/play/volume bursts preserve all player intent",
+      "Fullscreen button, Escape and F11 use square edge-to-edge presentation without window controls",
+      "Escape also exits DOM-initiated fullscreen",
+      "Stop closes playback and revokes the media resource"
+    ],
+    "errors": []
+  },
+  "nativeViewer": {
+    "passed": true,
+    "geometries": 4,
+    "audioTiming": {
+      "receivedFrames": 120,
+      "presentedFrames": 93,
+      "durationMs": 4007
+    },
+    "fullscreen": {
+      "squareEdges": true,
+      "noWindowControls": true,
+      "escape": true,
+      "geometryDoesNotResizeWindow": true,
+      "windowBoundsRestored": true,
+      "pointerWakesClickableControls": true
+    },
+    "cleanSourceEnd": true,
+    "hostLoadLimit": "One concurrent-build run presented 44/120 frames and failed the threshold. Isolated retest passed with 93/120. No guaranteed host-load throughput claim."
+  },
+  "lifecycle": {
+    "passed": true,
+    "cycles": 12,
+    "minShutdownMs": 53,
+    "maxShutdownMs": 477
+  },
+  "installedDesktop": {
+    "label": "dev0.0.13",
+    "sha256": "bdb3e0749e47da005f80de14ee84bad23ea1f24152c4f5a76e9af462d5a580d3",
+    "profile": "~/.config/Lyra",
+    "identityPreserved": true,
+    "verification": {
+      "passed": true,
+      "airplay": {
+        "helperReady": true,
+        "receivers": []
+      },
+      "label": "dev0.0.13",
+      "profile": "/home/thommysart/.config/Lyra",
+      "packaged": true,
+      "menuRemoved": true,
+      "pairedDevicesPreserved": 3,
+      "rendererErrors": [],
+      "restoredRunning": {
+        "pid": 883487,
+        "ready": true,
+        "version": "0.0.13-dev",
+        "label": "dev0.0.13",
+        "hidden": true,
+        "profile": "~/.config/Lyra",
+        "display": ":0",
+        "wayland": "wayland-0"
+      }
+    },
+    "restoredHidden": true,
+    "running": {
+      "pid": 883487,
+      "ready": true,
+      "version": "0.0.13-dev",
+      "label": "dev0.0.13",
+      "hidden": true,
+      "profile": "~/.config/Lyra",
+      "display": ":0",
+      "wayland": "wayland-0"
+    }
+  },
+  "android": {
+    "apkSha256": "764ac72838831e2dbe7cbe0fa760eee47df655c8be4599b4b64971c2195e79a6",
+    "nativeLibraries": 64,
+    "alignmentPassed": true,
+    "signatureVerified": true,
+    "signingCertificateSha256": "fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c",
+    "engineProvenance": {
+      "passed": true,
+      "apkSha256": "764ac72838831e2dbe7cbe0fa760eee47df655c8be4599b4b64971c2195e79a6",
+      "abis": {
+        "arm64-v8a": {
+          ".rodata": "f0d3cedaf8ad8e5d535d275c317f1777b2f4852d77311a95e715dec702accc78",
+          ".text": "559de48f9e2b2e61d336ba3504cb42b7602eb7cbbf29d05ac5f417dce02fe704"
+        },
+        "x86_64": {
+          ".rodata": "1bd708b8465a491490a063b8195abb202dd94797c796b46bf3c2d07bb286575a",
+          ".text": "c0ef8047155df892c57e1c7423805f7a1d7c021e297dd92f6fb79d89911fa8d0"
+        }
+      }
+    },
+    "installedVersionCode": 14,
+    "installedVersionName": "dev0.0.13",
+    "firstInstallTimePreserved": "2026-11-11 12:09:08"
+  },
+  "physicalPixel6": {
+    "androidVersion": 17,
+    "adbUsbReconnects": 30,
+    "playbackSessions": 12,
+    "rapidControls": 384,
+    "accessoryUsbCycles": 20,
+    "remotePlayback": [
+      {
+        "kind": "HLS",
+        "url": "https://storage.googleapis.com/shaka-demo-assets/angel-one-hls/hls.m3u8",
+        "passed": true,
+        "duration": 60,
+        "seekPosition": 15
+      },
+      {
+        "kind": "DASH",
+        "url": "https://storage.googleapis.com/shaka-demo-assets/angel-one/dash.mpd",
+        "passed": true,
+        "duration": 60,
+        "seekPosition": 15
+      }
+    ],
+    "shutdownWithFrozenEngine": {
+      "passed": true,
+      "release": "dev0.0.13",
+      "device": "Pixel 6",
+      "isolatedDisplay": ":117",
+      "shutdownMs": 2145,
+      "enginePaused": true,
+      "ownedMappingsRemoved": true
+    },
+    "longHostPause": {
+      "passed": true,
+      "pauseMs": 6500,
+      "before": {
+        "droppedFrames": "3982",
+        "decodeQueue": "0",
+        "relativeLagMs": "0",
+        "decodedFrames": "12876",
+        "presentedTimestamp": "74641592275",
+        "presentedFrames": "8895"
+      },
+      "after": {
+        "droppedFrames": "4183",
+        "decodeQueue": "0",
+        "relativeLagMs": "0",
+        "decodedFrames": "13164",
+        "presentedTimestamp": "74651992861",
+        "presentedFrames": "8980"
+      }
+    },
+    "capture": {
+      "passed": true,
+      "durationMs": 309345,
+      "requestedGeometry": [
+        864,
+        1920
+      ],
+      "finalGeometry": [
+        864,
+        1920
+      ],
+      "responsiveFallback": false,
+      "decodedFrames": 9136,
+      "presentedFrames": 5548,
+      "audioBuffers": 15333,
+      "audioScheduled": 15189,
+      "maxAudioLeadSeconds": 0.20089299998807064,
+      "injectedHostPauses": [
+        {
+          "sample": 60,
+          "durationMs": 3500
+        },
+        {
+          "sample": 90,
+          "durationMs": 3500
+        }
+      ],
+      "maxReportedThermalStatus": 0,
+      "transport": "accessory USB; Wi-Fi off; only ADB mapping is synthetic source page",
+      "preview": "This thread preview closed for sustained run; a second idle hardware codec instance remained present. This does not establish arbitrary concurrent recording support.",
+      "source": "synthetic moving canvas and visible clock; silence in playback capture",
+      "glassToGlassMeasured": false,
+      "notes": "Both planned host pauses recovered. No stream-write watchdog warning was observed during this passing run; that branch is not claimed as directly exercised."
+    },
+    "restored": {
+      "wifi": "on",
+      "appearance": "light",
+      "includePermittedAudio": false,
+      "higherResolution": false,
+      "microphonePermission": "denied",
+      "fixtureMappingRemoved": true,
+      "pairingsPreserved": true
+    }
+  },
+  "reproducedFailures": [
+    "Polling receivers lost independent seek/pause/volume commands; complete desired state and seek revision now retained.",
+    "Stopped sessions exhausted admission after eight plays; reclaimed before new admission.",
+    "Invalid/stale reports partially mutated state or resurrected stopped sessions; validated atomically.",
+    "Receiver revocation left an existing response readable; every forwarded chunk checks active approval.",
+    "Audio allowance replaced due frames; bounded scheduled/newest frame queue now retains them.",
+    "Normal source EOF showed a false connection error; now stops cleanly.",
+    "USB cleanup could hold quit and leak mappings when the engine stopped replying; bounded cleanup removes owned mappings.",
+    "High-resolution hardware video stopped while PCM continued; redundant bitrate changes avoided and bounded encoder recovery added.",
+    "Two-second transient USB stalls ended capture; bounded recovery drops stale frames and reduces bitrate/resolution.",
+    "HLS MIME alias selected a progressive parser on Media3; aliases normalized and actual HLS/DASH now pass.",
+    "A final-package concurrent-preview run exhausted three hardware recovery attempts; session ended explicitly. This remains a hardware/recorder-interaction acceptance limit."
+  ],
+  "limitations": [
+    "Concurrent physical screen recording can still exhaust Pixel encoder recovery; preview interaction remains under investigation.",
+    "Software Xvfb viewer throughput is not the user desktop GPU performance.",
+    "PCM scheduling tested with a silent synthetic source; audible fidelity and external A/V synchronization unmeasured.",
+    "Glass-to-glass latency unmeasured.",
+    "Windows runtime, provider DRM, arbitrary third-party playback routes and cable replug with debugging disabled need separate acceptance."
+  ],
+  "packages": [
+    {
+      "name": "Lyra-dev0.0.13-android-universal.apk",
+      "platform": "android",
+      "bytes": 175733841,
+      "sha256": "764ac72838831e2dbe7cbe0fa760eee47df655c8be4599b4b64971c2195e79a6"
+    },
+    {
+      "name": "Lyra-dev0.0.13-linux-x64.AppImage",
+      "platform": "linux",
+      "bytes": 141850366,
+      "sha256": "bdb3e0749e47da005f80de14ee84bad23ea1f24152c4f5a76e9af462d5a580d3"
+    },
+    {
+      "name": "Lyra-dev0.0.13-linux-x64.deb",
+      "platform": "linux",
+      "bytes": 139582868,
+      "sha256": "a55cc72fbbf6a40370a510da8b10ebdc67f2024cd6726f54916fcd8858f2f600"
+    },
+    {
+      "name": "Lyra-dev0.0.13-linux-x64.tar.gz",
+      "platform": "linux",
+      "bytes": 143141146,
+      "sha256": "f0af54342b4e1f675f15280ad0c60caccb0816acdc3baaec830b114aa1aedbde"
+    }
+  ]
+}

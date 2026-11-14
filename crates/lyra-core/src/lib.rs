@@ -1,6 +1,7 @@
 #[cfg(target_os = "android")]
 mod android;
 pub mod model;
+mod playback;
 mod routing;
 mod screen;
 pub mod security;
@@ -43,6 +44,9 @@ pub struct Engine {
     pub receive_activity: Mutex<BTreeMap<String, tokio::time::Instant>>,
     pub transfer_started: Mutex<BTreeMap<String, (u64, std::time::Instant)>>,
     pub transfer_rates: Mutex<BTreeMap<String, (u64, std::time::Instant, f64)>>,
+    pub playback: Mutex<playback::Playback>,
+    pub local_media_address: String,
+    pub temporary_routes: Mutex<BTreeMap<String, String>>,
     pub screen_relays: Mutex<BTreeMap<String, screen::Relay>>,
     pub send_slots: Arc<tokio::sync::Semaphore>,
     pub shutdown: tokio::sync::watch::Sender<bool>,
@@ -114,6 +118,10 @@ impl Engine {
                 t.error = Some("Transfer interrupted. Resume when the device is available.".into());
             }
         }
+        let media_listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+        media_listener.set_nonblocking(true)?;
+        let local_media_address =
+            format!("http://127.0.0.1:{}", media_listener.local_addr()?.port());
         let (shutdown, _) = tokio::sync::watch::channel(false);
         if let Some(dir) = &journal.downloads {
             fs::create_dir_all(dir)?;
@@ -138,6 +146,9 @@ impl Engine {
             receive_activity: Mutex::new(BTreeMap::new()),
             transfer_started: Mutex::new(BTreeMap::new()),
             screen_relays: Mutex::new(BTreeMap::new()),
+            playback: Mutex::new(playback::Playback::default()),
+            temporary_routes: Mutex::new(BTreeMap::new()),
+            local_media_address,
             send_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             shutdown,
             receiving: Mutex::new(BTreeMap::new()),
@@ -145,6 +156,7 @@ impl Engine {
         });
         engine.save()?;
         wire::serve(engine.clone(), listener).await?;
+        wire::serve_local_media(engine.clone(), media_listener).await?;
         if !engine.config.disable_discovery {
             if let Err(e) = wire::discovery(engine.clone(), port) {
                 engine.event(
@@ -272,7 +284,7 @@ impl Engine {
                 v
             })
             .collect();
-        json!({"protocol":1,"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"autoApproveScreen":p.auto_approve_screen,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
+        json!({"protocol":1,"playback":self.playback_snapshot(),"capabilities":{"playback":1},"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"autoApproveScreen":p.auto_approve_screen,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
     }
     pub fn current_device(&self) -> Device {
         let mut d = self.device.clone();
@@ -297,6 +309,8 @@ impl Engine {
             .unwrap_or_else(|| self.config.downloads.clone())
     }
     pub fn revoke(&self, id: &str, remote: bool) {
+        self.revoke_playback(id);
+        self.temporary_routes.lock().unwrap().remove(id);
         self.local_routes.lock().unwrap().remove(id);
         let mut j = self.journal.lock().unwrap();
         let existed = j.peers.remove(id).is_some();
@@ -435,9 +449,7 @@ impl Engine {
         let response = match response {
             Ok(response) => response,
             Err(error) => {
-                if action != "ping" {
-                    self.forget_local_route(&d.id, &address);
-                }
+                self.forget_local_route(&d.id, &address);
                 return Err(error.into());
             }
         };
@@ -519,6 +531,40 @@ impl Engine {
     }
     pub async fn command(self: &Arc<Self>, cmd: Value) -> Result<Value> {
         match cmd["action"].as_str().context("Missing command action")? {
+            "playbackStart" => self.playback_start(&cmd).await,
+            "playbackAccept" | "playbackControl" | "playbackReport" => {
+                self.playback_command(&cmd).await
+            }
+            "setTemporaryRoute" => {
+                let id = cmd["peerId"].as_str().context("Missing peer")?;
+                let peer = self.peer(id)?;
+                if let Some(address) = cmd["address"].as_str() {
+                    wire::validate_address(address)?;
+                    let response = security::client(&peer.fingerprint)?
+                        .get(format!("{address}/"))
+                        .timeout(std::time::Duration::from_secs(3))
+                        .send()
+                        .await?;
+                    drop(response);
+                    self.temporary_routes
+                        .lock()
+                        .unwrap()
+                        .insert(id.into(), address.into());
+                } else {
+                    self.temporary_routes.lock().unwrap().remove(id);
+                }
+                self.local_routes.lock().unwrap().remove(id);
+                Ok(json!({"ok":true}))
+            }
+            "tunnelPeerRoute" => {
+                let peer = self.peer(cmd["peerId"].as_str().context("Missing peer")?)?;
+                self.rpc(&peer, "routeTunnel", json!({"address":cmd["address"]}))
+                    .await
+            }
+            "peerCapabilities" => {
+                let peer = self.peer(cmd["peerId"].as_str().context("Missing peer")?)?;
+                self.rpc(&peer, "ping", json!({})).await
+            }
             "screenReceive" => self.prepare_screen(
                 cmd["peerId"].as_str().context("Missing peer")?,
                 cmd["sessionId"].as_str().context("Missing session")?,

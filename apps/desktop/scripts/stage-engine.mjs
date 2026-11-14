@@ -50,3 +50,5 @@ if (process.platform === "win32") {
 		{ recursive: true },
 	);
 }
+
+await import("./stage-usb.mjs");

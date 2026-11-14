@@ -8,6 +8,11 @@ android {
  testOptions { unitTests.returnDefaultValues = true }
 }
 dependencies {
+ implementation 'androidx.media3:media3-exoplayer:1.11.1'
+ implementation 'androidx.media3:media3-exoplayer-hls:1.11.1'
+ implementation 'androidx.media3:media3-exoplayer-dash:1.11.1'
+ implementation 'androidx.media3:media3-ui:1.11.1'
+ implementation 'androidx.mediarouter:mediarouter:1.8.1'
  implementation 'androidx.core:core-ktx:1.15.0'
  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
  implementation 'org.bouncycastle:bcprov-jdk18on:1.82'

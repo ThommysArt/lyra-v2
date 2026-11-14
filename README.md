@@ -1,8 +1,8 @@
 # Lyra
 
-File transfer and view-only screen sharing for paired Ubuntu, Windows, and Android devices on a local network. Expo renders the Android interface, Electron renders the desktop interface, and the same Rust engine handles pairing and file transfer on both.
+File transfer, original-media playback, and view-only screen mirroring for paired Ubuntu, Windows, and Android devices. Expo renders the Android interface, Electron renders the desktop interface, and the same Rust engine handles pairing and file transfer on both.
 
-The current release is `dev0.0.5`. See [current verification](docs/dev0.0.5-verification.md), [verification](docs/verification.md), and [redesign verification](docs/redesign-verification.md) for measured results and remaining acceptance. The user will perform Pixel 9 and Windows runtime acceptance.
+The current release is `dev0.0.13`. See [stress verification](docs/dev0.0.13-stress-verification.md), [Pixel baseline verification](docs/dev0.0.12-verification.md), [verification](docs/verification.md), and [redesign verification](docs/redesign-verification.md) for measured results and remaining acceptance. Physical Pixel 6 and Windows runtime acceptance remain separate from local tests.
 
 ## Use the app
 
@@ -14,7 +14,13 @@ The current release is `dev0.0.5`. See [current verification](docs/dev0.0.5-veri
 
 Received files save in Downloads on desktop and Downloads/Lyra on Android. Interrupted outgoing transfers can resume from the receiver's durable checkpoint. A source that changed, disappeared, or lost its Android URI permission must be selected again.
 
-There is no account, public relay, remote control, audio sharing, or Apple protocol compatibility. v1 sends individual files and batches; folder trees are not implemented. Background availability follows Android's power and service rules. Force-stopping the app makes it unavailable until you start it again.
+Choose **Play on device** for a selected local video/audio file or a direct HTTPS media URL. The destination approves playback and plays the original media, with pause, seek, volume, and stop controls on the source. Desktop supports progressive files and unprotected HLS/DASH through its media player; Android uses Media3. A webpage link is not necessarily a media URL. Protected subscription playback requires the provider's supported receiver and authorization.
+
+**Mirror screen** remains available for arbitrary app UI. Android has responsive and higher-resolution profiles, receiver congestion feedback, and optional permitted app audio. Fullscreen removes the phone frame and window controls; Escape and F11 exit/toggle fullscreen. Android follows system appearance across app UI, native controls, and share dialogs.
+
+**USB connection** can carry the existing paired sessions through an explicitly selected, authorized ADB device. An experimental Android Open Accessory mode is available without debugging, subject to hardware support and OS USB permissions/drivers. USB tethering can also provide a network route. An optional scrcpy comparison mirror requires the official scrcpy distribution on PATH. Existing identities and pairings remain in use.
+
+AirPlay sending and Linux/Windows reception are described in [the AirPlay guide](docs/airplay/README.md). They remain separate adapters with their own compatibility boundaries. There is no account, public relay, or remote control. Folder selections are packaged as ZIP archives. Background availability follows Android's power and service rules. Force-stopping the app makes it unavailable until you start it again.
 
 ## Build
 
@@ -74,3 +80,5 @@ For a release-engine benchmark, stop heavy builds, run `pnpm engine:build`, then
 - `docs/device-sharing-research.md`: OSS source findings and earlier failure analysis.
 
 The encrypted identity uses Android Keystore or Electron safeStorage protection. Desktop startup fails if no secure keyring is available. Pairing links contain public keys and addresses. Requests bind sender, recipient, action, payload, timestamp, and nonce. File bytes stay outside JavaScript. Android-to-desktop video uses native MediaProjection, hardware MediaCodec H.264, pinned TLS, and WebCodecs. Desktop-to-Android video uses WebRTC. Both use paired authenticated signaling.
+
+Desktop GUI stress tests use an isolated Linux display. Install Xvfb, xauth, and Openbox, then run `pnpm test:playback`, `pnpm test:native-video`, or `node scripts/stress-lifecycle.mjs`. To isolate another GUI command or an installed-app verification, use `node scripts/with-qa-display.mjs <command> [args...]`.

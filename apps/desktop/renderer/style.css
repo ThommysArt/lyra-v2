@@ -1020,3 +1020,18 @@ html[data-viewer="true"],html[data-viewer="true"] body{background:transparent!im
 .airplay-code-card { display:grid; gap:10px; max-width:100%; padding:24px; border-radius:16px; background:var(--background); color:var(--foreground); border:1px solid var(--border); }
 .airplay-waiting p { margin:0; }
 .airplay-waiting strong { font-size:clamp(40px,10vw,64px); line-height:1.2; font-variant-numeric:tabular-nums; letter-spacing:.12em; }
+
+/* Native fullscreen and DOM fullscreen share the same presentation. */
+html:has(.viewer-shell[data-fullscreen="true"]),html:has(.viewer-shell[data-fullscreen="true"]) body{background:#000!important;}
+html .viewer-shell[data-fullscreen="true"],html:fullscreen .viewer-shell{gap:0;border:0;border-radius:0;background:#000;overflow:hidden;}
+.viewer-shell[data-fullscreen="true"] .chrome,html:fullscreen .viewer-shell .chrome{display:none;}
+.viewer-shell[data-fullscreen="true"] .viewer-stage,html:fullscreen .viewer-shell .viewer-stage{padding:0;width:100%;height:100%;}
+.viewer-shell[data-fullscreen="true"] .device-frame,.viewer-shell[data-fullscreen="true"] .display-frame,html:fullscreen .viewer-shell .device-frame,html:fullscreen .viewer-shell .display-frame{width:100%!important;height:100%!important;border:0;outline:0;border-radius:0;}
+.viewer-shell[data-fullscreen="true"] video,.viewer-shell[data-fullscreen="true"] canvas,html:fullscreen .viewer-shell video,html:fullscreen .viewer-shell canvas{border-radius:0;}
+.viewer-shell[data-fullscreen="true"] .camera-hole,html:fullscreen .viewer-shell .camera-hole{display:none;}
+.viewer-shell[data-fullscreen="true"] .viewer-controls,html:fullscreen .viewer-shell .viewer-controls{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 30px);border-radius:12px;z-index:10;}
+.viewer-shell[data-fullscreen="true"][data-controls="false"]{cursor:none;}
+.viewer-shell[data-fullscreen="true"][data-controls="false"] .viewer-controls{opacity:0;pointer-events:none;}
+.viewer-shell[data-fullscreen="true"][data-controls="true"] .viewer-controls{opacity:1;pointer-events:auto;}
+
+.playback-panel{display:grid;gap:12px;padding-block:20px}.playback-session{display:grid;gap:12px;padding:12px 0;border-bottom:1px solid var(--border)}.playback-panel .actions input[type="text"]{flex:1}.playback-viewer .viewer-stage{padding:0}.playback-viewer .display-frame{height:100%;width:100%}.playback-viewer:not([data-fullscreen="true"]){background:#000}

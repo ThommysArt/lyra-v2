@@ -22,7 +22,7 @@ import {
 	type Stream,
 	type Signal,
 } from "@lyra-v2/protocol/screen";
-export type SendItem = { uri: string; name: string; kind?: import("@lyra-v2/protocol").ContentKind; size?: number };
+export type SendItem = { url?:string; uri: string; name: string; kind?: import("@lyra-v2/protocol").ContentKind; size?: number };
 type ContextValue = {
  composerVisible: boolean;
  closeComposer: () => void;
@@ -125,6 +125,7 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 					);
 				},
 				stop: (sessionId) => Native.stopScreenAsync(sessionId),
+                feedback: (sessionId,feedback) => Native.screenFeedbackAsync(JSON.stringify({sessionId,...feedback})),
 			},
 			id: () => Crypto.randomUUID(),
             autoApprove: id => snapshotRef.current?.peers.some(p=>p.confirmed&&p.device.id===id&&p.autoApproveScreen===true)===true,
@@ -192,7 +193,7 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 						setError(String(event.data.error));
 				}
 				const files = JSON.parse(await Native.takeSharedFilesAsync());
-				if (files.length) setShared((v) => [...v, ...files]);
+				if (files.length) {setShared((v) => [...v, ...files]);setComposerVisible(true);}
 			} catch {
 				if (live) setRunning(false);
 			} finally {

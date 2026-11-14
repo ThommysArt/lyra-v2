@@ -16,6 +16,9 @@ export async function verifyInstalled({ wrapper, profile, label, root }) {
 	const expectedPeers = Object.keys(journal.peers || {}).sort();
 	const app = await electron.launch({
 		executablePath: wrapper,
+		args: process.env.LYRA_QA_ISOLATED_DISPLAY
+			? ["--ozone-platform=x11", "--mute-audio"]
+			: [],
 		env,
 		timeout: 90000,
 	});
@@ -31,6 +34,11 @@ export async function verifyInstalled({ wrapper, profile, label, root }) {
 			throw new Error(
 				`Installed UI has version ${info.label}, expected ${label}`,
 			);
+		const usbBinding = await page.evaluate(() =>
+			window.lyra.usb({ action: "accessoryList" }),
+		);
+		if (!Array.isArray(usbBinding.devices))
+			throw new Error("Installed native USB binding failed to load");
 		const snapshot = await page.evaluate(() =>
 			window.lyra.command({ action: "snapshot" }),
 		);
