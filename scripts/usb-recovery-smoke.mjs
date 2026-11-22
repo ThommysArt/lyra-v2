@@ -1,5 +1,6 @@
 // Run against start-pixel-qa.mjs on the isolated display. Removes only the
 // mappings created by this test, never the phone's other ADB connections.
+// Start QA with LYRA_DISABLE_USB_AUTOCONNECT=1 to observe stale-route clearing.
 
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";

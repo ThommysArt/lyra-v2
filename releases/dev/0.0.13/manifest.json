@@ -10,43 +10,56 @@
       "name": "Lyra-dev0.0.13-android-universal.apk",
       "platform": "android",
       "architecture": "universal",
-      "bytes": 184533376,
-      "sha256": "f6108b55da42a3fce3b960edd6c96528a048bcbcbbf0978217e8e0d9afe5dcd9",
-      "sourceRevision": "fff49deba2cabc5d98d03f2e43d763959eb6c8c3",
+      "bytes": 184537472,
+      "sha256": "202e2ea39ed304bc66d413a343593e5f192aff4d772f3275cb17271573176cde",
+      "sourceRevision": "cf32df7248171df2bf54e40f4141dab3ecba1c0a",
       "workingTree": "modified",
-      "packagedAt": "2026-11-22T17:10:23.605Z",
+      "packagedAt": "2026-11-22T20:47:11.166Z",
       "verification": {
         "status": "passed",
-        "report": "docs/usb-recovery-verification.md",
-        "scope": "Signing and 16 KB alignment; physical Pixel 6 USB screen choice from both apps with Wi-Fi off over ADB; clean Gradle build unverified"
+        "checks": [
+          "APK signature matches installed signing identity",
+          "Hermes bytecode version matches native base",
+          "68 bundle resource names present in base",
+          "64 native libraries and 16 KB ZIP alignment",
+          "installed on authorized Pixel 6 with install -r",
+          "dev0.0.13 versionCode 14; existing pairing retained",
+          "Wi-Fi-off USB mirroring; sharing enabled before route setup"
+        ]
       },
-      "buildMethod": "matching native base with rebuilt Hermes bundle and Rust engine",
+      "buildMethod": "matching native base + current Expo Hermes bundle + freshly compiled Rust engine",
       "nativeBaseSha256": "764ac72838831e2dbe7cbe0fa760eee47df655c8be4599b4b64971c2195e79a6"
     },
     {
       "name": "Lyra-dev0.0.13-linux-x64.AppImage",
       "platform": "linux",
       "architecture": "x64",
-      "bytes": 141948829,
-      "sha256": "353d278febe4aed7081f19396b1f7e433920b4dce75e56cd76c15adc09432d9c",
-      "sourceRevision": "fff49deba2cabc5d98d03f2e43d763959eb6c8c3",
+      "bytes": 141948864,
+      "sha256": "7c117be4f515875ee4cb80ed347378c808ad5a23049b6f4a89f29344311ae45a",
+      "sourceRevision": "cf32df7248171df2bf54e40f4141dab3ecba1c0a",
       "workingTree": "modified",
-      "packagedAt": "2026-11-22T20:11:06.855Z",
+      "packagedAt": "2026-11-22T20:47:05.371Z",
       "verification": {
         "status": "passed",
-        "report": "docs/usb-recovery-verification.md",
-        "scope": "Installed app, identity and three pairings preserved; physical Pixel USB screen choice and local tests"
+        "checks": [
+          "installed SHA-256 matches staged artifact",
+          "dev0.0.13 label in installed UI",
+          "identity and three pairings preserved",
+          "native USB binding loads",
+          "Pixel 6 Wi-Fi-off View via USB reconnects from disconnected state",
+          "USB viewer receives video"
+        ]
       }
     },
     {
       "name": "Lyra-dev0.0.13-linux-x64.deb",
       "platform": "linux",
       "architecture": "x64",
-      "bytes": 139678510,
-      "sha256": "48f6a346b628085dad11f52fe5158a6e9da5e8db275cff6e82fe4fd044c38d4b",
-      "sourceRevision": "fff49deba2cabc5d98d03f2e43d763959eb6c8c3",
+      "bytes": 139679042,
+      "sha256": "ede1c1350aee8ee953283d6872b2e9d2b1931a44855b583ead90eeacf3105315",
+      "sourceRevision": "cf32df7248171df2bf54e40f4141dab3ecba1c0a",
       "workingTree": "modified",
-      "packagedAt": "2026-11-22T20:11:05.777Z",
+      "packagedAt": "2026-11-22T20:46:54.153Z",
       "verification": {
         "status": "not-recorded"
       }
@@ -55,11 +68,11 @@
       "name": "Lyra-dev0.0.13-linux-x64.tar.gz",
       "platform": "linux",
       "architecture": "x64",
-      "bytes": 143238759,
-      "sha256": "86ceabe5b72055766923754599465c1519f996ea8c574726a031d4a8368de0f2",
-      "sourceRevision": "fff49deba2cabc5d98d03f2e43d763959eb6c8c3",
+      "bytes": 143239952,
+      "sha256": "dee80974c30a915dcf6fd7815ac9ea981b4daa16d9e144768b6b432d08adf7d0",
+      "sourceRevision": "cf32df7248171df2bf54e40f4141dab3ecba1c0a",
       "workingTree": "modified",
-      "packagedAt": "2026-11-22T20:11:06.346Z",
+      "packagedAt": "2026-11-22T20:47:04.675Z",
       "verification": {
         "status": "not-recorded"
       }

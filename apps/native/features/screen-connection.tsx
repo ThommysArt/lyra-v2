@@ -3,7 +3,7 @@ import BottomSheet, {
 	BottomSheetScrollView,
 } from "@gorhom/bottom-sheet";
 import type { ScreenConnection } from "@lyra-v2/protocol/screen";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import Native from "../modules/lyra-engine";
@@ -20,7 +20,7 @@ export function ScreenConnectionDrawer({
 	mode: "share" | "view";
 	close: () => void;
 }) {
-	const { snapshot, media, run } = useLyra();
+	const { snapshot, media, command } = useLyra();
 	const { s, colors } = useTheme();
 	const peer = snapshot?.peers.find((p) => p.device.id === peerId);
 	const usbReady = snapshot?.usbPeers?.includes(peerId) === true;
@@ -30,6 +30,49 @@ export function ScreenConnectionDrawer({
 	);
 	const [error, setError] = useState("");
 	const [connecting, setConnecting] = useState(false);
+	const [starting, setStarting] = useState(false);
+	const cancelled = useRef(false);
+	useEffect(() => {
+		cancelled.current = false;
+		return () => {
+			cancelled.current = true;
+		};
+	}, []);
+	const dismiss = () => {
+		cancelled.current = true;
+		close();
+	};
+	const begin = async () => {
+		if (starting) return;
+		setStarting(true);
+		setError("");
+		try {
+			if (connection === "usb") {
+				const deadline = Date.now() + 30000;
+				while (
+					!(await command({ action: "snapshot" })).usbPeers?.includes(peerId)
+				) {
+					if (cancelled.current) return;
+					if (Date.now() >= deadline)
+						throw Error(
+							"USB is not ready. Keep Lyra open on the computer, enable USB debugging on your phone and approve this computer, then try again. Accessory mode must be connected from the computer first.",
+						);
+					await new Promise((resolve) => setTimeout(resolve, 500));
+				}
+			}
+			if (cancelled.current) return;
+			const controller = media.current;
+			if (!controller) throw Error("Enable Lyra before sharing screens");
+			await (mode === "share"
+				? controller.share(peerId, connection)
+				: controller.view(peerId, connection));
+			close();
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setStarting(false);
+		}
+	};
 	const connectUsb = async () => {
 		setConnecting(true);
 		setError("");
@@ -43,14 +86,14 @@ export function ScreenConnectionDrawer({
 		}
 	};
 	return (
-		<Modal visible transparent animationType="fade" onRequestClose={close}>
+		<Modal visible transparent animationType="fade" onRequestClose={dismiss}>
 			<GestureHandlerRootView style={{ flex: 1 }}>
 				<BottomSheet
 					index={0}
 					snapPoints={["75%"]}
 					enableDynamicSizing={false}
 					enablePanDownToClose
-					onClose={close}
+					onClose={dismiss}
 					backgroundStyle={{
 						backgroundColor: colors.surface,
 						borderRadius: 28,
@@ -76,13 +119,14 @@ export function ScreenConnectionDrawer({
 						<View style={s.actions}>
 							<Button
 								title="Wi-Fi / network"
+								disabled={starting}
 								primary={connection === "network"}
 								onPress={() => setConnection("network")}
 							/>
 							<Button
 								title="USB cable"
 								primary={connection === "usb"}
-								disabled={!supportsUsb}
+								disabled={starting || !supportsUsb}
 								onPress={() => setConnection("usb")}
 							/>
 						</View>
@@ -97,14 +141,13 @@ export function ScreenConnectionDrawer({
 								<Text style={s.body}>
 									{usbReady
 										? "USB connected to this computer. Video will use the cable."
-										: "Connect the USB cable. On the computer, choose View screen, then USB cable, and connect your phone there."}
+										: "Connect the cable and keep Lyra open on the computer. With USB debugging enabled and this computer authorized, tap Share via USB to connect and start."}
 								</Text>
 								{!usbReady && (
 									<>
 										<Text style={s.small}>
-											Approve Android's accessory prompt. If it did not appear,
-											tap Connect accessory below. USB debugging can also be set
-											up from the computer.
+											Using experimental accessory mode instead? Complete its
+											setup on the computer, then approve Android's prompt.
 										</Text>
 										<Button
 											title={
@@ -112,7 +155,7 @@ export function ScreenConnectionDrawer({
 													? "Waiting for USB approval…"
 													: "Connect accessory"
 											}
-											disabled={connecting}
+											disabled={starting || connecting}
 											onPress={() => void connectUsb()}
 										/>
 									</>
@@ -129,24 +172,22 @@ export function ScreenConnectionDrawer({
 							</Text>
 						)}
 						<Button
-							title={`${mode === "share" ? "Share" : "View"} via ${connection === "usb" ? "USB" : "Wi-Fi / network"}`}
+							title={
+								starting
+									? connection === "usb"
+										? "Connecting USB…"
+										: "Connecting…"
+									: `${mode === "share" ? "Share" : "View"} via ${connection === "usb" ? "USB" : "Wi-Fi / network"}`
+							}
 							primary
 							disabled={
-								connection === "usb" ? !supportsUsb || !usbReady : !peer?.online
+								starting ||
+								connecting ||
+								(connection === "usb" ? !supportsUsb : !peer?.online)
 							}
-							onPress={() => {
-								close();
-								run(async () => {
-									const controller = media.current;
-									if (!controller)
-										throw Error("Enable Lyra before sharing screens");
-									await (mode === "share"
-										? controller.share(peerId, connection)
-										: controller.view(peerId, connection));
-								});
-							}}
+							onPress={() => void begin()}
 						/>
-						<Button title="Cancel" onPress={close} />
+						<Button title="Cancel" onPress={dismiss} />
 					</BottomSheetScrollView>
 				</BottomSheet>
 			</GestureHandlerRootView>

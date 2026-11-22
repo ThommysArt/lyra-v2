@@ -103,8 +103,8 @@ export function UsbPanel({
 		<section className="playback-panel">
 			<h2>USB connection</h2>
 			<p className="settings-note">
-				Connect the cable and set up one USB mode below. Then start the screen
-				session with USB selected.
+				Paired phones connect automatically with USB debugging enabled. Use
+				these controls to check the connection or change USB mode.
 			</p>
 			{!fixedPeer &&
 				(phones.length ? (

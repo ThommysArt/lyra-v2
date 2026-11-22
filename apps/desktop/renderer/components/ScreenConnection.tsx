@@ -1,6 +1,6 @@
 import type { Snapshot } from "@lyra-v2/protocol";
 import type { ScreenConnection as Connection } from "@lyra-v2/protocol/screen";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { UsbPanel } from "./Usb";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -26,11 +26,23 @@ export function ScreenConnection({
 	const peer = snapshot.peers.find((p) => p.device.id === peerId);
 	const supportedUsb = mode === "view" && peer?.device.platform === "android";
 	const usbReady = snapshot.usbPeers?.includes(peerId) === true;
+	const [connecting, setConnecting] = useState(false);
+	const [error, setError] = useState("");
+	const cancelled = useRef(false);
+	useEffect(() => {
+		cancelled.current = false;
+		return () => {
+			cancelled.current = true;
+		};
+	}, []);
 	return (
 		<Dialog
 			open
 			onOpenChange={(open) => {
-				if (!open) close();
+				if (!open) {
+					cancelled.current = true;
+					close();
+				}
 			}}
 		>
 			<DialogContent
@@ -48,13 +60,14 @@ export function ScreenConnection({
 				<div className="actions">
 					<Button
 						variant={connection === "network" ? "default" : "outline"}
+						disabled={connecting}
 						onClick={() => setConnection("network")}
 					>
 						Wi-Fi / network
 					</Button>
 					<Button
 						variant={connection === "usb" ? "default" : "outline"}
-						disabled={!supportedUsb}
+						disabled={connecting || !supportedUsb}
 						onClick={() => setConnection("usb")}
 					>
 						USB cable
@@ -72,7 +85,7 @@ export function ScreenConnection({
 							<p role="status">
 								{usbReady
 									? "USB connected. Video will use the cable."
-									: "Connect USB below. Video will not switch to Wi-Fi if USB is unavailable."}
+									: "Connect the cable, enable USB debugging and approve this computer on the phone. Then tap View via USB."}
 							</p>
 							<UsbPanel
 								snapshot={snapshot}
@@ -83,20 +96,41 @@ export function ScreenConnection({
 						</>
 					)}
 				</div>
+				{error && <p role="alert">{error}</p>}
 				<Button
 					style={{ flexShrink: 0 }}
 					disabled={
-						connection === "usb" ? !supportedUsb || !usbReady : !peer?.online
+						connecting || (connection === "usb" ? !supportedUsb : !peer?.online)
 					}
 					onClick={() =>
 						run(async () => {
-							await start(connection);
-							close();
+							setConnecting(true);
+							setError("");
+							try {
+								if (connection === "usb") {
+									await window.lyra.usb({ action: "autoConnect", peerId });
+									const current = await window.lyra.command({
+										action: "snapshot",
+									});
+									if (!current.usbPeers?.includes(peerId))
+										throw Error(
+											"USB is not ready. Connect and authorize your phone for USB debugging, or complete accessory setup below, then try again.",
+										);
+								}
+								if (cancelled.current) return;
+								await start(connection);
+								close();
+							} catch (e) {
+								setError(e instanceof Error ? e.message : String(e));
+							} finally {
+								setConnecting(false);
+							}
 						})
 					}
 				>
-					{mode === "view" ? "View" : "Share"} via{" "}
-					{connection === "usb" ? "USB" : "Wi-Fi / network"}
+					{connecting
+						? "Connecting…"
+						: `${mode === "view" ? "View" : "Share"} via ${connection === "usb" ? "USB" : "Wi-Fi / network"}`}
 				</Button>
 			</DialogContent>
 		</Dialog>

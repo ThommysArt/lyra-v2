@@ -46,6 +46,7 @@ function createUsb({
 }) {
 	const routes = new Map(),
 		mirrors = new Map();
+	const suspended = new Map();
 	const adb = async (args) =>
 		(
 			await run("adb", args, { timeout: 15000, maxBuffer: 1024 * 1024 })
@@ -79,6 +80,47 @@ function createUsb({
 			if (!valid) await disconnect(route.peerId);
 		}
 		return connected;
+	}
+	async function autoConnect(peerId) {
+		// A new screen action explicitly resumes a manually disconnected peer.
+		if (peerId) suspended.delete(peerId);
+		const attached = await refresh();
+		for (const [peerId, serial] of suspended)
+			if (
+				!attached.some(
+					(d) => d.serial === serial && d.usb && d.state === "device",
+				)
+			)
+				suspended.delete(peerId);
+		const snapshot = await command({ action: "snapshot" });
+		for (const device of attached.filter(
+			(d) => d.usb && d.state === "device",
+		)) {
+			if ([...routes.values()].some((r) => r.serial === device.serial))
+				continue;
+			for (const peer of snapshot.peers.filter(
+				(p) =>
+					p.confirmed &&
+					p.device.platform === "android" &&
+					(!peerId || p.device.id === peerId),
+			)) {
+				if (routes.has(peer.device.id) || suspended.has(peer.device.id))
+					continue;
+				try {
+					// connect verifies the pinned certificate before advertising USB.
+					await connect(peer.device.id, device.serial);
+					break;
+				} catch {
+					/* Another paired identity, or Lyra is not running yet. */
+				}
+			}
+		}
+		return [...routes.values()];
+	}
+	async function suspend(peerId) {
+		const route = routes.get(peerId);
+		if (route) suspended.set(peerId, route.serial);
+		await disconnect(peerId);
 	}
 	async function disconnect(peerId, shutdown = false) {
 		const route = routes.get(peerId);
@@ -116,6 +158,7 @@ function createUsb({
 		]);
 	}
 	async function connect(peerId, serial) {
+		suspended.delete(peerId);
 		const device = (await list()).find(
 			(d) => d.serial === serial && d.usb && d.state === "device",
 		);
@@ -241,6 +284,8 @@ function createUsb({
 	return {
 		list,
 		refresh,
+		autoConnect,
+		suspend,
 		connect,
 		disconnect,
 		mirror,

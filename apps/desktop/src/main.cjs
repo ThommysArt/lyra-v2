@@ -472,6 +472,10 @@ ipcMain.handle("lyra:usb", (event, value) => {
 			return accessory.connect(value.peerId, value.id);
 		}
 		if (value?.action === "accessoryDisconnect") return accessory.disconnect();
+		if (value?.action === "autoConnect")
+			return accessory.status()
+				? usb.status().routes
+				: usb.autoConnect(value.peerId);
 		if (value?.action === "list")
 			return { devices: await usb.refresh(), ...usb.status() };
 		if (value?.action === "connect") {
@@ -479,7 +483,7 @@ ipcMain.handle("lyra:usb", (event, value) => {
 				await accessory.disconnect();
 			return usb.connect(value.peerId, value.serial);
 		}
-		if (value?.action === "disconnect") return usb.disconnect(value.peerId);
+		if (value?.action === "disconnect") return usb.suspend(value.peerId);
 		if (value?.action === "mirror") return usb.mirror(value.serial);
 		throw new Error("Unknown USB action");
 	});
@@ -782,6 +786,23 @@ app
 		pendingFiles = sharedArgs(process.argv.slice(app.isPackaged ? 1 : 2));
 		startEngine();
 		await makeWindow();
+		const discoverUsb = async () => {
+			if (quit) return;
+			try {
+				await usbQueue(async () => {
+					if (!quit && !accessory.status()) await usb.autoConnect();
+				});
+			} catch {
+				/* ADB is optional; accessory mode remains available. */
+			}
+			if (!quit) setTimeout(discoverUsb, 3000).unref();
+		};
+		if (
+			!process.env.LYRA_TEST_DATA_DIR &&
+			process.env.LYRA_DISABLE_USB_AUTOCONNECT !== "1"
+		)
+			void discoverUsb();
+
 		const icon = nativeImage
 			.createFromPath(path.join(__dirname, "../resources/tray.png"))
 			.resize({ width: 24, height: 24 });
