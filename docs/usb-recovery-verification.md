@@ -1,27 +1,37 @@
-# USB tunnel recovery
+# Screen connection choice and USB recovery
 
-Lyra previously retained its in-memory USB connection after an ADB forward or reverse mapping disappeared. Refreshing USB devices still reported that connection. This was reproduced with the paired physical Pixel 6 by removing Lyra's forward mapping while keeping the phone connected and authorized.
+Screen sharing now asks for a connection as part of the screen action. On desktop, choose a paired phone's **View screen**, then **USB cable** or **Wi-Fi / network**. On Android, choose the computer's **Share screen**, then the same connection choice in a bottom drawer. The desktop USB setup is inside that chooser, bound to the phone being viewed. It is no longer a separate panel below the device list.
 
-The desktop now checks both mappings and the phone's authorization before reporting an active USB route. It removes stale routes and their remaining owned mapping. The USB panel checks active connections every five seconds and reads existing connections when mounted. A failed ADB query leaves the last known state intact until a later successful query.
+USB currently carries the Android phone's screen to the computer. Either app can initiate that session. Computer-to-phone viewing still uses network WebRTC; its chooser explicitly explains that USB is unavailable for that direction.
 
-Validation includes unit coverage for a missing device, forward mapping, or reverse mapping; reconnecting after each failure; temporary ADB errors; and preserving unrelated mappings. Run `pnpm test:usb` and `pnpm --filter desktop check-types`.
+An explicit USB selection requires the paired peer's temporary USB route. It fails if that route is missing and never resolves the video upload to a network address instead. An explicit network selection bypasses the temporary USB route. Legacy automatic routing remains available to existing internal callers that omit a connection. Peers must acknowledge an explicit choice; an older app that ignores it is rejected with an update message before capture starts. The choice is carried through consent, native capture, and the active screen labels.
 
-The physical Pixel 6 recovery test passed against the rebuilt installed `dev0.0.13` application. Both forward- and reverse-mapping loss cleared automatically in the UI, and reconnecting succeeded after each. Installed-app verification retained all three paired devices and the existing identity.
+To prepare accessory USB, connect the cable, open the computer's View screen → USB cable setup, and connect accessory USB there. Approve Android's prompt to open Lyra. The phone's Share screen → USB cable drawer also offers Connect accessory when approval needs to be completed manually. Once the connection is ready, start sharing from either app. USB debugging is a second way to prepare the cable route, within the same screen connection setup.
 
-For physical validation, start `scripts/start-pixel-qa.mjs` through `scripts/with-qa-display.mjs`. Set `ANDROID_SERIAL` to the authorized physical phone and `LYRA_PEER_ID` to its existing paired identity, then run:
+The desktop also checks that the authorized ADB device and both tunnel mappings remain present. Lost routes and their remaining owned mappings are cleared. Active status refreshes every five seconds. Failed ADB queries retain the previous state until a later successful query. Accessory status and approval progress are visible, and readable device names replace raw IDs. The standalone scrcpy viewer is under Advanced.
+
+## Validation
+
+Run `pnpm test:screen`, `pnpm test:usb`, both app type checks, and the Rust engine tests. Coverage includes both initiation paths, consent preserving USB/network selection, rejecting peers that ignore selection, USB failure without network fallback, network resolution while a temporary USB route exists, missing ADB devices or mappings, reconnecting, and temporary ADB errors.
+
+`node scripts/with-qa-display.mjs node scripts/screen-smoke.mjs` tests the explicit network choice with two real Electron instances, native TLS signaling, bidirectional synthetic video, orientation changes, and session teardown.
+
+For physical recovery validation, start `scripts/start-pixel-qa.mjs` through `scripts/with-qa-display.mjs`. Set `ANDROID_SERIAL` to the authorized physical phone and `LYRA_PEER_ID` to its existing paired identity, then run:
 
 ```sh
 node scripts/with-qa-display.mjs node scripts/usb-recovery-smoke.mjs
 ```
 
-The smoke test requires no existing USB routes. It connects through the installed application's IPC, removes each of its own tunnel mappings in turn, waits for the UI to clear the connection, and verifies reconnecting. It writes `artifacts/usb-pixel-recovery.json` and removes its routes on completion. It preserves the profile and pairing records.
+The smoke test requires no existing USB routes. It connects through the installed application's IPC, opens the phone's screen connection chooser, removes each owned ADB tunnel mapping in turn, waits for the UI to clear the connection, and verifies reconnecting. It writes `artifacts/usb-pixel-recovery.json` and cleans up its routes. Profiles and pairing records are preserved.
 
-For video testing, the Pixel's moving `scripts/fixtures/native-capture.html` pattern delivered approximately 30 fps with the device panel closed. Keeping the device panel's simultaneous scrcpy capture running caused the hardware encoder to stall. Treat that as test interference; this change does not claim a video-quality or latency improvement. Close the device panel after approving capture before measuring Lyra's video.
+Physical Pixel 6 accessory setup and short moving-pattern tests passed before the screen chooser change, including pending approval, connection status, disconnect status, and approximately 30 fps. The device panel must be closed for video measurements: its simultaneous scrcpy capture caused hardware encoder stalls. These short functional tests do not establish sustained performance or glass-to-glass latency.
 
-## USB setup UX
+## Current physical acceptance and build provenance
 
-The panel now has its own paired-phone selector, independent of the transfer destination. A single authorized ADB device is selected automatically. USB debugging is labeled as recommended when already enabled; accessory mode is explicitly experimental and explains how to approve it on Android, including the Settings fallback when no prompt appears. A pending connection shows that it is waiting for Android approval. Active accessory connections display the paired phone's name and a disconnect button even when the instructions are collapsed. Device selectors show readable names, and the optional standalone scrcpy viewer is under Advanced.
+The current screen chooser passed on the physical Pixel 6 with Wi-Fi disabled, using the authorized ADB USB tunnel. Both the phone's Share screen → USB cable and the desktop's View screen → USB cable started native capture, passed consent, and delivered frames to a viewer labeled USB. The phone's existing paired identity was retained. These are functional route tests, not a glass-to-glass latency comparison.
 
-On the physical Pixel 6, the accessory setup flow showed the waiting indicator, connected after Android's “Only this time” approval, displayed the paired phone's name, and cleared its status after disconnecting.
+Accessory reconnect testing exposed stale close frames before the next hello. The desktop now drains valid old close frames without accepting any streams before the new handshake, with regression coverage. Its approval timeout is extended from 15 to 45 seconds, with a cable reconnect instruction on timeout. However, retries after an expired accessory session still failed the TLS reachability probe in the final physical test. Accessory mode remains experimental; final Wi-Fi-off acceptance applies to the USB-debugging path only.
 
-The final installed build also streamed the moving capture pattern over accessory USB. Across a 10.052-second sample it decoded 302 frames and presented 301, approximately 30 fps. The accessory connection was active and no Lyra ADB forward/reverse tunnel was present; the only TCP reverse mapping served the synthetic source page. The device panel was closed during the measurement. This is a short functional test, not a sustained-performance or glass-to-glass latency measurement.
+The full Android Gradle build did not complete: disk pressure stopped its daemon, then the cleared Gradle distribution cache could not be restored because downloads timed out. For the installed standalone test APK, the native base was read from the Pixel and matched the recorded release SHA-256 `764ac72838831e2dbe7cbe0fa760eee47df655c8be4599b4b64971c2195e79a6`. Android Java/Kotlin and dependencies were unchanged by this work. The current Expo Hermes bundle and freshly compiled arm64/x86_64 Rust engine libraries replaced their three APK entries. All 68 exported resource names existed in the base resources, the Hermes bytecode version matched, signing identity matched, and signature and 16 KB ELF/ZIP alignment checks passed. The APK installed with `adb install -r` as dev0.0.13, versionCode 14. A clean full Gradle build remains unverified.
+
+The desktop was rebuilt and installed with all three pairings and the existing identity preserved. After tool-cache removal prevented rebuilding the unchanged AirPlay helpers, final packaging reused their previously built matching binaries and the local matching Electron distribution. The current desktop source, renderer bundle, and Rust engine are included in that installed AppImage.

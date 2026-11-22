@@ -12,9 +12,11 @@ import {
 export function UsbPanel({
 	snapshot,
 	selected,
+	fixedPeer = false,
 	run,
 }: {
 	snapshot?: Snapshot;
+	fixedPeer?: boolean;
 	selected: string;
 	run: (fn: () => Promise<unknown>) => void;
 }) {
@@ -39,10 +41,11 @@ export function UsbPanel({
 		snapshot?.peers.filter(
 			(p) => p.confirmed && p.device.platform === "android",
 		) ?? [];
-	const peerId =
-		phones.find((p) => p.device.id === phone)?.device.id ??
-		phones.find((p) => p.device.id === selected)?.device.id ??
-		(phones.length === 1 ? phones[0].device.id : "");
+	const peerId = fixedPeer
+		? selected
+		: (phones.find((p) => p.device.id === phone)?.device.id ??
+			phones.find((p) => p.device.id === selected)?.device.id ??
+			(phones.length === 1 ? phones[0].device.id : ""));
 	const authorized = devices.filter((d) => d.usb && d.state === "device");
 	const usbSerial =
 		authorized.find((d) => d.serial === serial)?.serial ??
@@ -100,29 +103,30 @@ export function UsbPanel({
 		<section className="playback-panel">
 			<h2>USB connection</h2>
 			<p className="settings-note">
-				Choose the paired phone you want to connect. After connecting, use View
-				screen beside that phone to start mirroring.
+				Connect the cable and set up one USB mode below. Then start the screen
+				session with USB selected.
 			</p>
-			{phones.length ? (
-				<Select value={peerId} onValueChange={(v) => setPhone(v || "")}>
-					<SelectTrigger aria-label="Paired Android phone">
-						<SelectValue placeholder="Choose paired Android phone">
-							{peerId ? name(peerId) : undefined}
-						</SelectValue>
-					</SelectTrigger>
-					<SelectContent>
-						{phones.map((p) => (
-							<SelectItem key={p.device.id} value={p.device.id}>
-								{p.device.name}
-							</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
-			) : (
-				<p className="settings-note">
-					Pair your Android phone using Add device first.
-				</p>
-			)}
+			{!fixedPeer &&
+				(phones.length ? (
+					<Select value={peerId} onValueChange={(v) => setPhone(v || "")}>
+						<SelectTrigger aria-label="Paired Android phone">
+							<SelectValue placeholder="Choose paired Android phone">
+								{peerId ? name(peerId) : undefined}
+							</SelectValue>
+						</SelectTrigger>
+						<SelectContent>
+							{phones.map((p) => (
+								<SelectItem key={p.device.id} value={p.device.id}>
+									{p.device.name}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				) : (
+					<p className="settings-note">
+						Pair your Android phone using Add device first.
+					</p>
+				))}
 			<h3>USB debugging · Recommended</h3>
 			<p className="settings-note">
 				Enable USB debugging in Android's Developer options, connect the cable,

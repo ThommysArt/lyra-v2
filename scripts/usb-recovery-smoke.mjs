@@ -31,8 +31,18 @@ try {
 	for (const direction of ["forward", "reverse"]) {
 		await usb({ action: "connect", serial, peerId });
 		await page.reload();
+		const state = await page.evaluate(() =>
+			window.lyra.command({ action: "snapshot" }),
+		);
+		const peer = state.peers.find((p) => p.device.id === peerId);
+		await page
+			.locator("article")
+			.filter({ hasText: peer.device.name })
+			.getByRole("button", { name: "View screen", exact: true })
+			.click();
+		await page.getByRole("button", { name: "USB cable", exact: true }).click();
 		await expect(
-			page.getByText("USB connected", { exact: false }),
+			page.getByText(/^USB connected · /),
 		).toBeVisible();
 		const connected = await usb({ action: "list" });
 		const route = connected.routes.find((r) => r.peerId === peerId);
@@ -44,7 +54,7 @@ try {
 			"--remove",
 			`tcp:${route[direction]}`,
 		]);
-		await expect(page.getByText("USB connected", { exact: false })).toBeHidden({
+		await expect(page.getByText(/^USB connected · /)).toBeHidden({
 			timeout: 20000,
 		});
 		const refreshed = await usb({ action: "list" });

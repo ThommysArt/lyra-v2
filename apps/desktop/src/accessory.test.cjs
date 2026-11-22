@@ -10,7 +10,7 @@ const packet = (type, id, data = Buffer.alloc(0)) => {
 	header.writeUInt32BE(data.length, 5);
 	return Buffer.concat([header, data]);
 };
-test("accessory multiplexing preserves fragmented media and reverse control bytes", async () => {
+test("accessory reconnect drains stale close frames and preserves fragmented media", async () => {
 	const input = new EventEmitter();
 	let closed = false;
 	let forward;
@@ -25,11 +25,15 @@ test("accessory multiplexing preserves fragmented media and reverse control byte
 	input.startPoll = () =>
 		queueMicrotask(() =>
 			feed(
-				packet(
-					4,
-					0,
-					Buffer.from(JSON.stringify({ version: 1, reversePort: 40001 })),
-				),
+				Buffer.concat([
+					packet(2, 42),
+					packet(3, 0),
+					packet(
+						4,
+						0,
+						Buffer.from(JSON.stringify({ version: 1, reversePort: 40001 })),
+					),
+				]),
 			),
 		);
 	input.stopPoll = (callback) => callback();

@@ -48,7 +48,7 @@ export function ConnectionPrompts() {
 					<Text style={[s.h2, { fontSize: 22 }]}>
 						{incoming
 							? screen.request === "view"
-								? `${name} wants to view your screen`
+								? `${name} wants to view your screen${screen.connection === "usb" ? " via USB" : screen.connection === "network" ? " via Wi-Fi / network" : ""}`
 								: `View ${name}’s screen?`
 							: `Pair with ${pair?.device.name}?`}
 					</Text>

@@ -451,3 +451,43 @@ test("native feedback stays bound to the accepted peer and session", async () =>
  assert.deepEqual(feedback,[{id:"feedback-session",value:{keyframe:true,congested:true}}]);
  await sender.stop();
 });
+
+for (const initiator of ["phone", "desktop"] as const) {
+ for (const connection of ["usb", "network"] as const) {
+  test(`${initiator} screen request preserves explicit ${connection} through consent and native capture`, async () => {
+   let phone!: ScreenController;
+   let desktop!: ScreenController;
+   let captured: any;
+   let incoming: any;
+   const base = {id: () => id, makePeer: () => {throw Error("Unexpected WebRTC");}, capture: async () => {throw Error("Unexpected JS capture");}};
+   phone = new ScreenController({...base,
+    nativeSender: {start: async target => {captured = target;}, stop: async () => {}},
+    send: async (_, message) => desktop.receive("phone", message),
+    update: state => {if (state.status === "incoming") incoming = state;},
+   });
+   desktop = new ScreenController({...base,
+    nativeReceiver: {isNativePeer: () => true, prepare: async () => ({url:"https://desktop/screen-upload/token",fingerprint:"pin",viewUrl:"https://desktop/screen-view/private"}), stop: async () => {}},
+    send: async (_, message) => phone.receive("desktop", message),
+    update: state => {if (state.status === "incoming") incoming = state;},
+   });
+   if (initiator === "phone") {await phone.share("desktop", connection); assert.equal(captured, undefined); await desktop.accept();}
+   else {await desktop.view("phone", connection); assert.equal(captured, undefined); await phone.accept();}
+   assert.equal(incoming.connection, connection);
+   assert.equal(captured.connection, connection);
+   assert.equal(captured.viewUrl, undefined);
+   await phone.stop(); await desktop.stop();
+  });
+ }
+}
+
+test("an older peer cannot silently ignore an explicit USB selection", async () => {
+ let captured = false;
+ let state: any;
+ const phone = new ScreenController({id: () => id, makePeer: () => {throw Error("No WebRTC");}, capture: async () => {throw Error("No JS capture");}, send: async () => {}, update: value => {state=value;}, nativeSender:{start:async()=>{captured=true;},stop:async()=>{}}});
+ await phone.share("desktop", "usb");
+ await phone.receive("desktop", {sessionId:id, type:"accept",transport:"native-h264",target:{url:"https://desktop/screen-upload/token",fingerprint:"pin"}});
+ assert.equal(captured,false);
+ assert.equal(state.status,"error");
+ assert.match(state.error,/Update Lyra on both devices/);
+ await phone.stop();
+});

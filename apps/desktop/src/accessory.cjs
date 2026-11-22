@@ -274,9 +274,13 @@ function createAccessory({ command, library = () => require("usb") }) {
 		// A USB error can precede the listener startup await.
 		hello.catch(() => {});
 		const timeout = setTimeout(() => {
-			rejectHello(Error("Allow Lyra to open this USB accessory on Android"));
+			rejectHello(
+				Error(
+					"USB approval timed out. Reconnect the cable, then try again and approve Lyra on your phone.",
+				),
+			);
 			close();
-		}, 15000);
+		}, 45000);
 		input.on("data", (bytes) => {
 			try {
 				pending = Buffer.concat([pending, bytes]);
@@ -292,6 +296,13 @@ function createAccessory({ command, library = () => require("usb") }) {
 					)
 						throw Error("Invalid USB control frame");
 					if (pending.length - offset < 9 + length) break;
+					// Teardown from the previous USB session can remain in the bulk
+					// endpoint after interface release. Drain only valid close frames;
+					// no stream or data is accepted until the new hello arrives.
+					if (!helloReceived && (type === 2 || (type === 3 && id === 0))) {
+						offset += 9 + length;
+						continue;
+					}
 					if (type !== 4 && !helloReceived)
 						throw Error("USB handshake required");
 					const payload = pending.subarray(offset + 9, offset + 9 + length);

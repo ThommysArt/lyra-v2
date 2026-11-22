@@ -1,4 +1,6 @@
+export type ScreenConnection = "usb" | "network";
 export interface NativeTarget {
+ connection?: ScreenConnection;
 	url: string;
 	fingerprint: string;
 	viewUrl?: string;
@@ -7,6 +9,7 @@ export interface NativeTarget {
 }
 // Paired signaling approves either platform WebRTC tracks or the native encoded-media path.
 export interface Signal {
+ connection?: ScreenConnection;
 	sessionId: string;
 	type:
 		| "native-feedback"
@@ -52,6 +55,7 @@ export interface Peer {
 	}[];
 }
 export interface ScreenState {
+ connection?: ScreenConnection;
 	status:
 		| "idle"
 		| "waiting"
@@ -80,6 +84,7 @@ export interface ScreenState {
 	};
 }
 interface Session {
+ connection?: ScreenConnection;
 	native?: boolean;
 	id: string;
 	peerId: string;
@@ -130,21 +135,23 @@ export class ScreenController {
 			status,
 			peerId: this.session?.peerId,
 			sessionId: this.session?.id,
+ connection: this.session?.connection,
 			...extra,
 		};
         if(this.pendingTimer)clearTimeout(this.pendingTimer);
         if(["waiting","connecting","incoming"].includes(status))this.pendingTimer=setTimeout(()=>void this.fail(new Error("Screen request timed out")),45000);
 		this.options.update(this.state);
 	}
-	async share(peerId: string) {
-		await this.begin(peerId, this.options.id(), "send");
+	async share(peerId: string, connection?: ScreenConnection) {
+		await this.begin(peerId, this.options.id(), "send", connection);
 	}
-	async view(peerId: string) {
+	async view(peerId: string, connection?: ScreenConnection) {
 		if (this.session) throw new Error("Stop the current screen session first");
 		this.session = {
 			id: this.options.id(),
 			peerId,
 			mode: "receive",
+ connection,
 			native: this.options.nativeReceiver?.isNativePeer(peerId),
 			accepted: true,
 			ice: [],
@@ -155,12 +162,13 @@ export class ScreenController {
 			transport: this.session.native ? "native-h264" : undefined,
 		});
 	}
-	private async begin(peerId: string, id: string, mode: "send" | "receive") {
+	private async begin(peerId: string, id: string, mode: "send" | "receive", connection?: ScreenConnection) {
 		if (this.session) throw new Error("Stop the current screen session first");
 		this.session = {
 			id,
 			peerId,
 			mode,
+ connection,
 			native: !!this.options.nativeSender,
 			accepted: false,
 			ice: [],
@@ -219,7 +227,7 @@ export class ScreenController {
 		await this.send({
 			type: "accept",
 			transport: "native-h264",
-			target: { url: target.url, fingerprint: target.fingerprint, ...(target.protocol ? {protocol:target.protocol,audio:target.audio===true} : {}) },
+			target: { ...(s.connection ? {connection:s.connection} : {}), url: target.url, fingerprint: target.fingerprint, ...(target.protocol ? {protocol:target.protocol,audio:target.audio===true} : {}) },
 		});
 	}
 	async nativeStatus(value: {
@@ -259,7 +267,7 @@ export class ScreenController {
 	private send(message: Omit<Signal, "sessionId">) {
 		const s = this.session;
 		if (!s) return Promise.resolve();
-		return this.options.send(s.peerId, { ...message, sessionId: s.id });
+		return this.options.send(s.peerId, { ...message, sessionId: s.id, connection: s.connection });
 	}
 	private peer() {
 		const s = this.session!;
@@ -345,6 +353,7 @@ export class ScreenController {
 					id: message.sessionId,
 					peerId,
 					mode: message.type === "view-request" ? "send" : "receive",
+ connection: message.connection,
 					accepted: false,
 					ice: [],
 				};
@@ -367,6 +376,8 @@ export class ScreenController {
 				return;
 			}
 			if (!s || s.id !== message.sessionId || s.peerId !== peerId) return;
+            if (s.connection && ["accept", "native-offer", "offer", "answer"].includes(message.type) && message.connection !== s.connection)
+                throw new Error("Update Lyra on both devices to choose a screen connection");
             if(message.type==="native-feedback"&&s.native&&s.mode==="send"&&s.accepted){await this.options.nativeSender?.feedback?.(s.id,message.feedback??{});return;}
 			if (message.type === "stop" || message.type === "reject") {
 				await this.stop(undefined, false);
@@ -392,7 +403,7 @@ export class ScreenController {
 					throw new Error("Native stream target missing");
 				s.accepted = true;
 				this.update("connecting");
-				void this.options.nativeSender.start(message.target, s.peerId, s.id).then(()=>{if(this.session===s)this.update("sharing");}).catch((error)=>{if(this.session===s)void this.fail(error);});
+				void this.options.nativeSender.start({...message.target, ...(s.connection ? {connection:s.connection} : {})}, s.peerId, s.id).then(()=>{if(this.session===s)this.update("sharing");}).catch((error)=>{if(this.session===s)void this.fail(error);});
 				return;
 			}
 

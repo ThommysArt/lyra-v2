@@ -282,6 +282,42 @@ async fn native_viewer_capabilities_require_pairing_and_are_single_use() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+    // An explicit USB screen choice must not fall back to the reachable network.
+    let screen_target = json!({"fingerprint": b.device.fingerprint,
+        "url": format!("{}/screen-upload/{}", b.device.address, "a".repeat(64)), "connection":"usb"});
+    assert!(a
+        .command(
+            json!({"action":"resolveScreenTarget", "peerId":b.device.id, "target":screen_target})
+        )
+        .await
+        .is_err());
+    a.temporary_routes
+        .lock()
+        .unwrap()
+        .insert(b.device.id.clone(), "https://127.0.0.1:1".into());
+    let usb = a
+        .command(
+            json!({"action":"resolveScreenTarget", "peerId":b.device.id, "target":screen_target}),
+        )
+        .await
+        .unwrap();
+    assert!(usb["url"]
+        .as_str()
+        .unwrap()
+        .starts_with("https://127.0.0.1:1/screen-upload/"));
+    let mut network_target = screen_target.clone();
+    network_target["connection"] = json!("network");
+    let network = a
+        .command(
+            json!({"action":"resolveScreenTarget", "peerId":b.device.id, "target":network_target}),
+        )
+        .await
+        .unwrap();
+    assert!(network["url"]
+        .as_str()
+        .unwrap()
+        .starts_with(&format!("{}/screen-upload/", b.device.address)));
+    a.temporary_routes.lock().unwrap().remove(&b.device.id);
     let target = b.prepare_screen(&a.device.id, &session).unwrap();
     let client = security::client(&b.device.fingerprint).unwrap();
     let invalid = format!("{}/screen-view/invalid", b.current_device().address);

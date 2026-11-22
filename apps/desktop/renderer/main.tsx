@@ -1,4 +1,4 @@
-import { UsbPanel } from "./components/Usb";
+import { ScreenConnection } from "./components/ScreenConnection";
 import { PlaybackPanel, PlaybackViewer } from "./components/Playback";
 import {AirPlayViewer} from "./components/AirPlayViewer";
 import {AirPlay, type AirPlayRequest} from "./components/AirPlay";
@@ -118,6 +118,7 @@ function App() {
 		void window.lyra.chromeInfo().then((info) => setReleaseLabel(info.label));
 	}, []);
 	const [busy, setBusy] = useState(false);
+ const [screenSetup, setScreenSetup] = useState<{peerId: string; mode: "share" | "view"} | null>(null);
 	const media = useRef<ScreenController | null>(null);
 	const viewer = useRef<Window | null>(null);
 	const snapshotRef = useRef(snapshot);
@@ -160,7 +161,7 @@ function App() {
 				return stream as unknown as Stream;
 			},
 			send: (peerId, message) => command({ action: "signal", peerId, message }),
-			update: (s)=>{setScreen(s);if(s.status==="idle"&&s.error)setError(s.error);},
+			update: (s)=>{setScreen(s);if(s.status==="incoming")setScreenSetup(null);if(s.status==="idle"&&s.error)setError(s.error);},
 		});
 		media.current = controller;
 		let live = true,
@@ -223,7 +224,7 @@ function App() {
 			nativeUrl: screen.nativeUrl,
 			fail: (reason) => media.current!.nativeError(reason),
             feedback: value => media.current!.feedback(value),
-			name: peer?.name || "Screen",
+			name: `${peer?.name || "Screen"}${screen.connection ? screen.connection === "usb" ? " · USB" : " · Wi-Fi / network" : ""}`,
 			phone: peer?.platform === "android",
 			stop: () => media.current!.stop(),
 		};
@@ -362,6 +363,7 @@ function App() {
 												? "Screen connection failed"
 												: "Connecting screen…"}
 							</h2>
+ {screen.connection && <small>{screen.connection === "usb" ? "USB cable" : "Wi-Fi / network"}</small>}
 							<p>
 								{screen.error ||
 									peers.find((p) => p.device.id === screen.peerId)?.device.name}
@@ -434,18 +436,12 @@ function App() {
 										</UiButton>
 										<div className="actions">
 											<UiButton
-												disabled={!p.online}
-												onClick={() =>
-													run(() => media.current!.share(p.device.id))
-												}
+												onClick={() => setScreenSetup({peerId:p.device.id, mode:"share"})}
 											>
 												Share screen
 											</UiButton>
 											<UiButton
-												disabled={!p.online}
-												onClick={() =>
-													run(() => media.current!.view(p.device.id))
-												}
+												onClick={() => setScreenSetup({peerId:p.device.id, mode:"view"})}
 											>
 												View screen
 											</UiButton>
@@ -456,7 +452,7 @@ function App() {
 						)}
 						{composer}
       <PlaybackPanel snapshot={snapshot} selected={selected} run={run}/>
-      <UsbPanel snapshot={snapshot} selected={selected} run={run}/>
+      <>{screenSetup && snapshot && <ScreenConnection snapshot={snapshot} peerId={screenSetup.peerId} mode={screenSetup.mode} close={() => setScreenSetup(null)} run={run} start={connection => screenSetup.mode === "view" ? media.current!.view(screenSetup.peerId, connection) : media.current!.share(screenSetup.peerId, connection)}/>}</>
       <AirPlay />
 						{(snapshot?.nearby ?? []).filter(
 							(d) => !peers.some((p) => p.device.id === d.id),
@@ -479,7 +475,7 @@ function App() {
 					<div className="transfer-list">
 						{composer}
       <PlaybackPanel snapshot={snapshot} selected={selected} run={run}/>
-      <UsbPanel snapshot={snapshot} selected={selected} run={run}/>
+      <>{screenSetup && snapshot && <ScreenConnection snapshot={snapshot} peerId={screenSetup.peerId} mode={screenSetup.mode} close={() => setScreenSetup(null)} run={run} start={connection => screenSetup.mode === "view" ? media.current!.view(screenSetup.peerId, connection) : media.current!.share(screenSetup.peerId, connection)}/>}</>
       <AirPlay />
 						{!snapshot?.transfers.length && (
 							<div className="empty">

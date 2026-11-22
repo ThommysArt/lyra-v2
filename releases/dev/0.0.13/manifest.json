@@ -10,39 +10,43 @@
       "name": "Lyra-dev0.0.13-android-universal.apk",
       "platform": "android",
       "architecture": "universal",
-      "bytes": 175733841,
-      "sha256": "764ac72838831e2dbe7cbe0fa760eee47df655c8be4599b4b64971c2195e79a6",
-      "sourceRevision": "5c204fbe6d29a00c6ad0cf9955f6df082e954c24",
+      "bytes": 184533376,
+      "sha256": "f6108b55da42a3fce3b960edd6c96528a048bcbcbbf0978217e8e0d9afe5dcd9",
+      "sourceRevision": "fff49deba2cabc5d98d03f2e43d763959eb6c8c3",
       "workingTree": "modified",
-      "packagedAt": "2026-11-14T13:22:34.212Z",
+      "packagedAt": "2026-11-22T17:10:23.605Z",
       "verification": {
         "status": "passed",
-        "report": "docs/benchmarks/dev0.0.13.json",
-        "scope": "Local stress and physical Pixel acceptance; documented recorder and platform limits apply"
-      }
+        "report": "docs/usb-recovery-verification.md",
+        "scope": "Signing and 16 KB alignment; physical Pixel 6 USB screen choice from both apps with Wi-Fi off over ADB; clean Gradle build unverified"
+      },
+      "buildMethod": "matching native base with rebuilt Hermes bundle and Rust engine",
+      "nativeBaseSha256": "764ac72838831e2dbe7cbe0fa760eee47df655c8be4599b4b64971c2195e79a6"
     },
     {
       "name": "Lyra-dev0.0.13-linux-x64.AppImage",
       "platform": "linux",
       "architecture": "x64",
-      "bytes": 141850541,
-      "sha256": "0b546df73ce5105c710f8580cce9804f40aeb90a600b6cb21097ea3fbc305e0a",
-      "sourceRevision": "bf790b5f44becdaa78f098b8652b0e643a770bcf",
+      "bytes": 141948829,
+      "sha256": "353d278febe4aed7081f19396b1f7e433920b4dce75e56cd76c15adc09432d9c",
+      "sourceRevision": "fff49deba2cabc5d98d03f2e43d763959eb6c8c3",
       "workingTree": "modified",
-      "packagedAt": "2026-11-22T15:25:47.369Z",
+      "packagedAt": "2026-11-22T20:11:06.855Z",
       "verification": {
-        "status": "not-recorded"
+        "status": "passed",
+        "report": "docs/usb-recovery-verification.md",
+        "scope": "Installed app, identity and three pairings preserved; physical Pixel USB screen choice and local tests"
       }
     },
     {
       "name": "Lyra-dev0.0.13-linux-x64.deb",
       "platform": "linux",
       "architecture": "x64",
-      "bytes": 139585090,
-      "sha256": "d4cca15767788aecac8ac28fab28062169e5c41a85587f62fbad099185890795",
-      "sourceRevision": "bf790b5f44becdaa78f098b8652b0e643a770bcf",
+      "bytes": 139678510,
+      "sha256": "48f6a346b628085dad11f52fe5158a6e9da5e8db275cff6e82fe4fd044c38d4b",
+      "sourceRevision": "fff49deba2cabc5d98d03f2e43d763959eb6c8c3",
       "workingTree": "modified",
-      "packagedAt": "2026-11-22T15:25:46.195Z",
+      "packagedAt": "2026-11-22T20:11:05.777Z",
       "verification": {
         "status": "not-recorded"
       }
@@ -51,11 +55,11 @@
       "name": "Lyra-dev0.0.13-linux-x64.tar.gz",
       "platform": "linux",
       "architecture": "x64",
-      "bytes": 143143046,
-      "sha256": "8b7b8adcb398baaf964db32c3a5da05bc7e7872439aea80cfbd36a6e3876d945",
-      "sourceRevision": "bf790b5f44becdaa78f098b8652b0e643a770bcf",
+      "bytes": 143238759,
+      "sha256": "86ceabe5b72055766923754599465c1519f996ea8c574726a031d4a8368de0f2",
+      "sourceRevision": "fff49deba2cabc5d98d03f2e43d763959eb6c8c3",
       "workingTree": "modified",
-      "packagedAt": "2026-11-22T15:25:46.780Z",
+      "packagedAt": "2026-11-22T20:11:06.346Z",
       "verification": {
         "status": "not-recorded"
       }

@@ -81,6 +81,7 @@ try {
 		await sender
 			.getByRole("button", { name: "Share screen", exact: true })
 			.click();
+		await sender.getByRole("button", {name:"Share via Wi-Fi / network", exact:true}).click();
 		await expect(
 			receiver.getByRole("button", { name: "Allow", exact: true }),
 		).toBeVisible({ timeout: 15000 });

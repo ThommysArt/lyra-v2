@@ -125,6 +125,9 @@ impl Engine {
         {
             return Ok(address);
         }
+        self.network_route(device).await
+    }
+    pub async fn network_route(&self, device: &Device) -> Result<String> {
         let policy = self
             .journal
             .lock()

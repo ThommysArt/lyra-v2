@@ -97,7 +97,7 @@ export function ScreenPlayer() {
 			<View style={styles.notice}>
 				<Text style={s.h2}>
 					{screen.status === "sharing"
-						? "Sharing your screen"
+						? `Sharing your screen${screen.connection ? screen.connection === "usb" ? " via USB" : " via Wi-Fi / network" : ""}`
 						: screen.status === "error"
 							? "Screen connection failed"
 							: "Connecting…"}
