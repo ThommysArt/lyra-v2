@@ -228,3 +228,82 @@ test("shutdown removes owned ADB mappings when the engine stops replying", async
 		"-s phone reverse --remove tcp:45678",
 	]);
 });
+
+for (const missing of ["device", "forward", "reverse"]) {
+	test(`USB refresh clears stale routes after losing ${missing} and allows reconnect`, async () => {
+		let lost = false;
+		let listingFailed = false;
+		const commands = [];
+		const removed = [];
+		const usb = createUsb({
+			run: async (_file, args) => {
+				if (args[0] === "devices")
+					return {
+						stdout:
+							"List of devices attached\n" +
+							(lost && missing === "device" ? "" : "phone device usb:1-2\n"),
+					};
+				if (args.includes("--list")) {
+					if (listingFailed) throw Error("ADB unavailable");
+					const direction = args.includes("forward") ? "forward" : "reverse";
+					return {
+						stdout:
+							lost && missing === direction
+								? ""
+								: direction === "forward"
+									? "phone tcp:34567 tcp:53329\nother tcp:1234 tcp:5555\n"
+									: "UsbFfs tcp:45678 tcp:53328\nUsbFfs tcp:8766 tcp:8766\n",
+					};
+				}
+				if (args.includes("--remove")) removed.push(args);
+				return { stdout: args.includes("forward") ? "34567" : "45678" };
+			},
+			command: async (cmd) => {
+				commands.push(cmd);
+				return cmd.action === "snapshot"
+					? {
+							device: { address: "https://127.0.0.1:53328" },
+							peers: [
+								{
+									confirmed: true,
+									device: {
+										id: "peer",
+										platform: "android",
+										address: "https://127.0.0.1:53329",
+									},
+								},
+							],
+						}
+					: {};
+			},
+		});
+		await usb.connect("peer", "phone");
+		await usb.refresh();
+		assert.equal(usb.status().routes.length, 1);
+		listingFailed = true;
+		await assert.rejects(usb.refresh(), /ADB unavailable/);
+		assert.equal(usb.status().routes.length, 1);
+		listingFailed = false;
+		lost = true;
+		await usb.refresh();
+		assert.equal(usb.status().routes.length, 0);
+		assert.ok(
+			commands.some(
+				(c) => c.action === "setTemporaryRoute" && c.address === null,
+			),
+		);
+		assert.ok(
+			commands.some(
+				(c) => c.action === "tunnelPeerRoute" && c.address === null,
+			),
+		);
+		assert.deepEqual(removed.map((a) => a.at(-1)).sort(), [
+			"tcp:34567",
+			"tcp:45678",
+		]);
+		lost = false;
+		await usb.connect("peer", "phone");
+		assert.equal(usb.status().routes.length, 1);
+		await usb.close();
+	});
+}

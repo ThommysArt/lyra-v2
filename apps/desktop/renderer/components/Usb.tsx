@@ -1,5 +1,5 @@
-import { useState } from "react";
 import type { Snapshot } from "@lyra-v2/protocol";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import {
 	Select,
@@ -28,11 +28,33 @@ export function UsbPanel({
 	const [routes, setRoutes] = useState<{ peerId: string; serial: string }[]>(
 		[],
 	);
-	const refresh = async () => {
+	const refresh = useCallback(async () => {
 		const result = await window.lyra.usb({ action: "list" });
 		setDevices(result.devices);
 		setRoutes(result.routes);
-	};
+	}, []);
+	useEffect(() => {
+		let disposed = false;
+		let timer: ReturnType<typeof setTimeout>;
+		const poll = async () => {
+			try {
+				const result = await window.lyra.usb({ action: "list" });
+				if (!disposed) {
+					setDevices(result.devices);
+					setRoutes(result.routes);
+				}
+			} catch {
+				// A temporary ADB failure does not prove the cable was removed.
+			} finally {
+				if (!disposed && routes.length) timer = setTimeout(poll, 5000);
+			}
+		};
+		void poll();
+		return () => {
+			disposed = true;
+			clearTimeout(timer);
+		};
+	}, [routes.length]);
 	const selectedPeer = snapshot?.peers.find((p) => p.device.id === selected);
 	return (
 		<section className="playback-panel">
@@ -185,8 +207,10 @@ export function UsbPanel({
 				</div>
 			</details>
 			<p className="settings-note">
-				USB tunnels carry Android screen mirroring and original-media playback. To mirror this computer to Android, use Wi-Fi or enable USB tethering in Android settings. Lyra can use its
-				network interface through the existing paired connection.
+				USB tunnels carry Android screen mirroring and original-media playback.
+				To mirror this computer to Android, use Wi-Fi or enable USB tethering in
+				Android settings. Lyra can use its network interface through the
+				existing paired connection.
 			</p>
 		</section>
 	);

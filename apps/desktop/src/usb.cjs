@@ -51,6 +51,35 @@ function createUsb({
 			await run("adb", args, { timeout: 15000, maxBuffer: 1024 * 1024 })
 		).stdout.trim();
 	const list = async () => devices(await adb(["devices", "-l"]));
+	async function refresh() {
+		const connected = await list();
+		if (!routes.size) return connected;
+		const forwards = (await adb(["forward", "--list"]))
+			.split(/\r?\n/)
+			.map((line) => line.trim().split(/\s+/));
+		for (const route of [...routes.values()]) {
+			const present = connected.some(
+				(d) => d.serial === route.serial && d.usb && d.state === "device",
+			);
+			let valid =
+				present &&
+				forwards.some(
+					([serial, port]) =>
+						serial === route.serial && port === `tcp:${route.forward}`,
+				);
+			if (valid) {
+				const reverse = await adb(["-s", route.serial, "reverse", "--list"]);
+				// ADB uses a transport label such as UsbFfs here, not the serial.
+				valid = reverse
+					.split(/\r?\n/)
+					.some(
+						(line) => line.trim().split(/\s+/)[1] === `tcp:${route.reverse}`,
+					);
+			}
+			if (!valid) await disconnect(route.peerId);
+		}
+		return connected;
+	}
 	async function disconnect(peerId, shutdown = false) {
 		const route = routes.get(peerId);
 		if (!route) return;
@@ -211,6 +240,7 @@ function createUsb({
 	}
 	return {
 		list,
+		refresh,
 		connect,
 		disconnect,
 		mirror,

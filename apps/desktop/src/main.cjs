@@ -473,7 +473,7 @@ ipcMain.handle("lyra:usb", (event, value) => {
 		}
 		if (value?.action === "accessoryDisconnect") return accessory.disconnect();
 		if (value?.action === "list")
-			return { devices: await usb.list(), ...usb.status() };
+			return { devices: await usb.refresh(), ...usb.status() };
 		if (value?.action === "connect") {
 			if (accessory.status()?.peerId === value.peerId)
 				await accessory.disconnect();
