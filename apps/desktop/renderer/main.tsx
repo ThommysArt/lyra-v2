@@ -154,7 +154,7 @@ function App() {
 						height: { ideal: 1080 },
 						frameRate: { ideal: 30, max: 30 },
 					},
-					audio: false,
+					audio: true,
 				});
 				for (const track of stream.getVideoTracks())
 					track.contentHint = "detail";

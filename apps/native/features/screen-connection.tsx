@@ -9,7 +9,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import Native from "../modules/lyra-engine";
 import { useLyra } from "./lyra";
 import { Text } from "./text";
-import { Button, useTheme } from "./ui";
+import { Button, Switch, useTheme } from "./ui";
 
 export function ScreenConnectionDrawer({
 	peerId,
@@ -31,6 +31,12 @@ export function ScreenConnectionDrawer({
 	const [error, setError] = useState("");
 	const [connecting, setConnecting] = useState(false);
 	const [starting, setStarting] = useState(false);
+	const [audio, setAudio] = useState(true);
+	useEffect(() => {
+		void Native.screenOptionsAsync("{}")
+			.then((value) => setAudio(JSON.parse(value).audio))
+			.catch((e) => setError(String(e)));
+	}, []);
 	const cancelled = useRef(false);
 	useEffect(() => {
 		cancelled.current = false;
@@ -166,6 +172,23 @@ export function ScreenConnectionDrawer({
 								</Text>
 							</>
 						)}
+						<View style={s.row}>
+							<Text style={s.body}>Include permitted app audio</Text>
+							<Switch
+								label="Include permitted app audio"
+								value={audio}
+								onValueChange={(enabled) => {
+									void Native.screenOptionsAsync(
+										JSON.stringify({ audio: enabled }),
+									)
+										.then(() => setAudio(enabled))
+										.catch((e) => setError(String(e)));
+								}}
+							/>
+						</View>
+						<Text style={s.small}>
+							Android only shares audio from apps that allow playback capture.
+						</Text>
 						{!!error && (
 							<Text accessibilityRole="alert" style={s.body}>
 								{error}

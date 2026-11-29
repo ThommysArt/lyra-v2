@@ -28,7 +28,7 @@ export default function Settings() {
 			.then(setFolder)
 			.catch(() => {});
 	}, []);
-	const [captureOptions,setCaptureOptions]=useState({audio:false,quality:"responsive"});
+	const [captureOptions,setCaptureOptions]=useState({audio:true,quality:"responsive"});
  useEffect(()=>{void Native.screenOptionsAsync("{}").then(v=>setCaptureOptions(JSON.parse(v))).catch(()=>{});},[]);
  const [advanced, setAdvanced] = useState(false);
 	const [code, setCode] = useState(false);

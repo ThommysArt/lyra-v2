@@ -55,6 +55,7 @@ function createUsb({
 	async function refresh() {
 		const connected = await list();
 		if (!routes.size) return connected;
+		const { usbPeers } = await command({ action: "snapshot" });
 		const forwards = (await adb(["forward", "--list"]))
 			.split(/\r?\n/)
 			.map((line) => line.trim().split(/\s+/));
@@ -64,6 +65,7 @@ function createUsb({
 			);
 			let valid =
 				present &&
+				(!Array.isArray(usbPeers) || usbPeers.includes(route.peerId)) &&
 				forwards.some(
 					([serial, port]) =>
 						serial === route.serial && port === `tcp:${route.forward}`,

@@ -120,6 +120,8 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 							"Screen destination does not match the paired device",
 						);
 					const resolved = await command({ action: "resolveScreenTarget", peerId, target });
+					const options = JSON.parse(await Native.screenOptionsAsync("{}"));
+					if (options.audio) await Native.requestScreenAudioAsync();
 					await Native.startScreenAsync(
 						JSON.stringify({ ...target, url: resolved.url, sessionId }),
 					);

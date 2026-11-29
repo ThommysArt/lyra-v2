@@ -313,6 +313,7 @@ test("USB auto-discovery pins the paired identity, repairs lost mappings and res
 		nextPort = 41000;
 	const mappings = new Map();
 	const verified = [];
+	const activePeers = new Set();
 	const usb = createUsb({
 		run: async (_file, args) => {
 			if (args[0] === "devices")
@@ -346,6 +347,7 @@ test("USB auto-discovery pins the paired identity, repairs lost mappings and res
 			if (cmd.action === "snapshot")
 				return {
 					device: { address: "https://192.168.1.2:53328" },
+					usbPeers: [...activePeers],
 					peers: [
 						{
 							confirmed: true,
@@ -376,7 +378,10 @@ test("USB auto-discovery pins the paired identity, repairs lost mappings and res
 			if (cmd.action === "setTemporaryRoute" && cmd.address) {
 				verified.push(cmd.peerId);
 				if (cmd.peerId !== "pixel") throw Error("Certificate mismatch");
+				activePeers.add(cmd.peerId);
 			}
+			if (cmd.action === "setTemporaryRoute" && !cmd.address)
+				activePeers.delete(cmd.peerId);
 			return {};
 		},
 	});
@@ -397,6 +402,11 @@ test("USB auto-discovery pins the paired identity, repairs lost mappings and res
 	attached = true;
 	await usb.autoConnect();
 	assert.equal(usb.status().routes[0].peerId, "pixel");
+	// The engine can reject a route even while both ADB mappings survive.
+	activePeers.delete("pixel");
+	await usb.autoConnect();
+	assert.equal(activePeers.has("pixel"), true);
+	assert.equal(mappings.size, 2);
 	// Simulate loss of a forward mapping while the cable remains connected.
 	mappings.delete("forward:tcp:" + usb.status().routes[0].forward);
 	await usb.autoConnect();

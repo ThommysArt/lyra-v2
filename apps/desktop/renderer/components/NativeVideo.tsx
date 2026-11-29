@@ -168,6 +168,10 @@ export function NativeVideo({
 							void audio.resume();
 							clock ??= { pts: timestamp, at: performance.now() + jitterMs };
 							const samples = length / 4;
+							if (canvas.current)
+								canvas.current.dataset.audioPackets = String(
+									Number(canvas.current.dataset.audioPackets || 0) + 1,
+								);
 							const audioBuffer = audio.createBuffer(2, samples, 48000);
 							const view = new DataView(
 								data.buffer,
@@ -176,8 +180,15 @@ export function NativeVideo({
 							);
 							for (let channel = 0; channel < 2; channel++) {
 								const out = audioBuffer.getChannelData(channel);
-								for (let i = 0; i < samples; i++)
+								for (let i = 0; i < samples; i++) {
 									out[i] = view.getInt16(i * 4 + channel * 2, true) / 32768;
+									if (
+										canvas.current &&
+										Math.abs(out[i]) >
+											Number(canvas.current.dataset.audioPeak || 0)
+									)
+										canvas.current.dataset.audioPeak = String(Math.abs(out[i]));
+								}
 							}
 							const due =
 								audio.currentTime +
@@ -194,6 +205,10 @@ export function NativeVideo({
 								source.connect(audio.destination);
 								const at = Math.max(audio.currentTime, due);
 								source.start(at);
+								if (canvas.current)
+									canvas.current.dataset.audioScheduled = String(
+										Number(canvas.current.dataset.audioScheduled || 0) + 1,
+									);
 								audioUntil = at + audioBuffer.duration;
 							}
 						}

@@ -44,7 +44,7 @@ export ANDROID_HOME="$HOME/Android/Sdk"
 
 APKs are collected into `releases/<channel>/<version>/`. Raw build outputs remain under `apps/native/android/app/build/outputs/apk/`. Local release APKs use Expo's development signing configuration for acceptance testing. Java/Kotlin shrinking is disabled in this preview so the release instrumentation runner can use shared Kotlin and AndroidX classes. Rust and Hermes still use release compilation. Distribution requires your own signing key. Native projects and engine libraries are generated and ignored. Expo Go cannot load the native engine or WebRTC module.
 
-For desktop development, run `pnpm dev:desktop`. If Ubuntu rejects the development Electron sandbox helper, `LYRA_DEV_NO_SANDBOX=1 pnpm dev:desktop` is available for local development. Packaged apps retain their normal sandbox configuration.
+For desktop development, run `pnpm dev:desktop`. On Linux, the launcher reuses the installed root-owned sandbox helper when Electron’s local helper is unconfigured. Development uses a separate profile and engine port, preserving the installed identity and pairing records.
 
 For Android development, build once with `./scripts/build-android.sh --development`, install the development APK, then run `pnpm --filter native dev` for Metro and Fast Refresh. See [development workflow](docs/development.md). UI changes do not require another native build. Standalone release APKs contain their JavaScript bundle and run without Metro.
 
@@ -70,6 +70,8 @@ The Electron media test uses generated canvas capture with real WebRTC and nativ
 The Android instrumentation test uses the installed JNI engine, service, Keystore, and MediaStore Downloads. Build test APKs with `./scripts/build-android.sh --tests`. Install the release APK and release androidTest APK on the emulator opened in the Device panel, then run `ANDROID_SERIAL=emulator-5554 pnpm test:android`. Emulator NAT and adb forwarding do not measure physical Wi-Fi performance.
 
 For a release-engine benchmark, stop heavy builds, run `pnpm engine:build`, then `node scripts/benchmark.mjs`. Reports are in `artifacts/`. The default transfers a 128 MiB random corpus three times in each direction, verifies saved files, and samples native RSS on Linux. `LYRA_BENCH_MB` and `LYRA_BENCH_RUNS` change the workload. See [physical acceptance](docs/physical-acceptance.md) for Pixel, Windows, and comparative LocalSend measurements.
+
+Desktop development uses a separate profile and available Vite/engine ports, so `pnpm dev:desktop` can run alongside the installed app. Run `pnpm test:desktop-dev` for the real launcher regression check and `pnpm test:identity` for identity-preservation checks. See [startup and screen audio](docs/startup-and-screen-audio.md) for keyring recovery, Linux build dependencies, and audio capture limits.
 
 ## Implementation
 

@@ -18,7 +18,7 @@ patch="$PWD/patches/uxplay-session-events.patch"
 git -C "$cache/source" apply --check "$patch"
 git -C "$cache/source" apply "$patch"
 trap 'git -C "$cache/source" apply --reverse "$patch"' EXIT
-"${CMAKE:-cmake}" -S "$cache/source" -B "$cache/build" -DNO_X11_DEPS=ON -DCMAKE_SKIP_RPATH=ON
+"${CMAKE:-cmake}" --fresh -S "$cache/source" -B "$cache/build" -DNO_X11_DEPS=ON -DCMAKE_SKIP_RPATH=ON
 "${CMAKE:-cmake}" --build "$cache/build" -j 2
 cp "$cache/build/uxplay" "$output/.uxplay-next-$$"
 mv "$output/.uxplay-next-$$" "$output/uxplay"

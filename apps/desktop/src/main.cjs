@@ -19,8 +19,16 @@ const path = require("node:path");
 const os = require("node:os");
 const readline = require("node:readline");
 const crypto = require("node:crypto");
-if (process.env.LYRA_TEST_DATA_DIR && !app.isPackaged)
-	app.setPath("userData", path.resolve(process.env.LYRA_TEST_DATA_DIR));
+if (
+	!app.isPackaged &&
+	(process.env.LYRA_DEV_DATA_DIR || process.env.LYRA_TEST_DATA_DIR)
+)
+	app.setPath(
+		"userData",
+		path.resolve(
+			process.env.LYRA_DEV_DATA_DIR || process.env.LYRA_TEST_DATA_DIR,
+		),
+	);
 const viewerWindows = new Set();
 const viewerGeometry = new WeakMap();
 const playbackNotices = new Set();
@@ -164,22 +172,10 @@ ipcMain.handle("lyra:airplay-receiver", async (event, value) => {
 	throw new Error("Invalid receiver command");
 });
 function protectKey() {
-	const dir = app.getPath("userData");
-	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const keyPath = path.join(dir, "protection.key");
-	if (
-		!safeStorage.isEncryptionAvailable() ||
-		(process.platform === "linux" &&
-			safeStorage.getSelectedStorageBackend() === "basic_text")
-	)
-		throw new Error(
-			"Unlock your desktop keyring to protect Lyra’s identity, then restart Lyra.",
-		);
-	if (fs.existsSync(keyPath))
-		return safeStorage.decryptString(fs.readFileSync(keyPath));
-	const key = crypto.randomBytes(32).toString("base64");
-	fs.writeFileSync(keyPath, safeStorage.encryptString(key), { mode: 0o600 });
-	return key;
+	return require("./protection.cjs").protectKey(
+		app.getPath("userData"),
+		safeStorage,
+	);
 }
 function startEngine() {
 	readyPromise = new Promise((resolve, reject) => {
@@ -377,7 +373,10 @@ async function makeWindow() {
 				process.platform === "linux" &&
 				process.env.XDG_SESSION_TYPE === "wayland"
 			) {
-				callback({ video: sources[0] });
+				callback({
+					video: sources[0],
+					...(process.platform === "win32" ? { audio: "loopback" } : {}),
+				});
 				return;
 			}
 			const choice = await dialog.showMessageBox(window, {
@@ -391,7 +390,10 @@ async function makeWindow() {
 				callback({});
 				return;
 			}
-			callback({ video: sources[choice.response] });
+			callback({
+				video: sources[choice.response],
+				...(process.platform === "win32" ? { audio: "loopback" } : {}),
+			});
 		} catch {
 			callback({});
 		}
