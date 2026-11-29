@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("lyra", {
 	windowAction: (action) => ipcRenderer.invoke("lyra:window-action", action),
 	viewerSize: (value) => ipcRenderer.invoke("lyra:viewer-size", value),
 	command: (cmd) => ipcRenderer.invoke("lyra:command", cmd),
+	fileShare: (peerId, enabled) => ipcRenderer.invoke("lyra:file-share", peerId, enabled),
 	chooseFolder: () => ipcRenderer.invoke("lyra:folder"),
  pickContent: (kind) => ipcRenderer.invoke("lyra:pick-content",kind),
  stageText: (text) => ipcRenderer.invoke("lyra:stage-text",text),

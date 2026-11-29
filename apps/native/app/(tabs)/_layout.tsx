@@ -5,7 +5,7 @@ import { NativeCompactTabBar } from "expo-native-compact-tabs";
 import { tabBarController } from "../../features/tab-controller";
 import { useLyra } from "../../features/lyra";
 import { useTheme } from "../../features/ui";
-const routes = ["/", "/transfers", "/settings"] as const;
+const routes = ["/", "/transfers", "/files", "/settings"] as const;
 const items = [
 	{
 		key: "devices",
@@ -16,6 +16,11 @@ const items = [
 		key: "transfers",
 		label: "Transfers",
 		icon: require("../../assets/tab-icons/transfers.png"),
+	},
+	{
+		key: "files",
+		label: "Files",
+		icon: require("../../assets/tab-icons/files.png"),
 	},
 	{
 		key: "settings",
@@ -34,6 +39,7 @@ export default function Layout() {
 			<NativeTabs hidden minimizeBehavior="never">
 				<NativeTabs.Trigger name="index" />
 				<NativeTabs.Trigger name="transfers" />
+				<NativeTabs.Trigger name="files" />
 				<NativeTabs.Trigger name="settings" />
 			</NativeTabs>
 			{!fullscreen && !composerVisible && (

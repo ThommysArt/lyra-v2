@@ -10,6 +10,27 @@ pub struct LocalRoute {
     pub verified: std::time::Instant,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    Wifi,
+    Usb,
+    Tailscale,
+}
+
+impl Channel {
+    pub fn requested(value: &serde_json::Value) -> Result<Option<Self>> {
+        Ok(match value.as_str() {
+            None if value.is_null() => None,
+            Some("auto") => None,
+            Some("wifi") => Some(Self::Wifi),
+            Some("usb") => Some(Self::Usb),
+            Some("tailscale") => Some(Self::Tailscale),
+            _ => bail!("Invalid transfer channel"),
+        })
+    }
+}
+
 // The engine currently listens on IPv4. Do not advertise unusable IPv6 targets.
 pub fn overlay_ip(ip: IpAddr) -> bool {
     matches!(ip, IpAddr::V4(ip) if ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]))
@@ -116,18 +137,52 @@ impl Engine {
         Ok(())
     }
     pub async fn route(&self, device: &Device) -> Result<String> {
-        if let Some(address) = self
-            .temporary_routes
-            .lock()
-            .unwrap()
-            .get(&device.id)
-            .cloned()
-        {
-            return Ok(address);
+        Ok(self.transfer_route(device, None).await?.0)
+    }
+    pub async fn transfer_route(
+        &self,
+        device: &Device,
+        channel: Option<Channel>,
+    ) -> Result<(String, Channel)> {
+        if channel.is_none() || channel == Some(Channel::Usb) {
+            if let Some(address) = self
+                .temporary_routes
+                .lock()
+                .unwrap()
+                .get(&device.id)
+                .cloned()
+            {
+                return Ok((address, Channel::Usb));
+            }
+            if channel == Some(Channel::Usb) {
+                bail!("USB is not connected to this device. Connect it in Lyra on your computer.");
+            }
         }
-        self.network_route(device).await
+        let address = self.select_network_route(device, channel).await?;
+        let channel = if overlay(&address) {
+            Channel::Tailscale
+        } else {
+            Channel::Wifi
+        };
+        Ok((address, channel))
+    }
+    pub fn source_channel(&self, peer: &str, ip: IpAddr) -> Channel {
+        if overlay_ip(ip) {
+            Channel::Tailscale
+        } else if ip.is_loopback() && self.temporary_routes.lock().unwrap().contains_key(peer) {
+            Channel::Usb
+        } else {
+            Channel::Wifi
+        }
     }
     pub async fn network_route(&self, device: &Device) -> Result<String> {
+        self.select_network_route(device, None).await
+    }
+    async fn select_network_route(
+        &self,
+        device: &Device,
+        channel: Option<Channel>,
+    ) -> Result<String> {
         let policy = self
             .journal
             .lock()
@@ -136,6 +191,9 @@ impl Engine {
             .get(&device.id)
             .cloned()
             .unwrap_or_default();
+        if channel == Some(Channel::Tailscale) && !policy.allow_tailscale {
+            bail!("Enable Tailscale for this device in Settings on both devices.");
+        }
         let saved = self
             .journal
             .lock()
@@ -159,7 +217,14 @@ impl Engine {
             addresses.push(d.address);
             addresses.extend(d.endpoints);
         }
-        addresses.retain(|a| validate_address(a).is_ok());
+        addresses.retain(|a| {
+            validate_address(a).is_ok()
+                && match channel {
+                    Some(Channel::Wifi) => !overlay(a),
+                    Some(Channel::Tailscale) => overlay(a),
+                    _ => true,
+                }
+        });
         addresses.sort();
         addresses.dedup();
         addresses.truncate(32);
@@ -170,6 +235,7 @@ impl Engine {
                 && cached.fingerprint == device.fingerprint
                 && cached.preferred == device.address
                 && addresses.contains(&cached.address)
+                && (policy.allow_tailscale || !overlay(&cached.address))
             {
                 return Ok(cached.address.clone());
             }
@@ -185,7 +251,8 @@ impl Engine {
             }
         };
         // Prefer an explicitly refreshed local endpoint before stale learned addresses.
-        if validate_address(&device.address).is_ok()
+        if channel != Some(Channel::Tailscale)
+            && validate_address(&device.address).is_ok()
             && !overlay(&device.address)
             && client
                 .get(format!("{}/", device.address))
@@ -201,7 +268,7 @@ impl Engine {
         // can exceed 1.2s even though it is reachable. Keep each tier bounded
         // independently of the number of stale interfaces.
         for is_overlay in [false, true] {
-            if is_overlay && !policy.allow_tailscale {
+            if is_overlay && (!policy.allow_tailscale || channel == Some(Channel::Wifi)) {
                 break;
             }
             let mut probes = tokio::task::JoinSet::new();
@@ -220,10 +287,25 @@ impl Engine {
             }
             while let Some(result) = probes.join_next().await {
                 if let Ok(Some(address)) = result {
-                    self.confirm_local_route(device, &address);
+                    if is_overlay && channel.is_none() {
+                        self.local_routes.lock().unwrap().insert(
+                            device.id.clone(),
+                            LocalRoute {
+                                address: address.clone(),
+                                fingerprint: device.fingerprint.clone(),
+                                preferred: device.address.clone(),
+                                verified: std::time::Instant::now(),
+                            },
+                        );
+                    } else {
+                        self.confirm_local_route(device, &address);
+                    }
                     return Ok(address);
                 }
             }
+        }
+        if channel == Some(Channel::Tailscale) {
+            bail!("This device is unreachable over Tailscale. Check both VPN connections and the device address in Settings.");
         }
         bail!("No reachable permitted endpoint. Check Wi-Fi reachability, peer address, Tailscale connection and access rules in Settings.")
     }

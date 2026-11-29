@@ -518,6 +518,22 @@ ipcMain.handle("lyra:folder", async (event) => {
 	await command({ action: "setDownloads", path: result.filePaths[0] });
 	return result.filePaths[0];
 });
+ipcMain.handle("lyra:file-share", async (event, peerId, enabled) => {
+	checkSender(event);
+	if (typeof peerId !== "string" || typeof enabled !== "boolean")
+		throw new Error("Invalid file sharing request");
+	if (!enabled) return command({ action: "setFileShare", peerId, path: null });
+	const snapshot = await command({ action: "snapshot" });
+	const peer = snapshot.peers.find((item) => item.confirmed && item.device.id === peerId);
+	if (!peer) throw new Error("Confirm this device first");
+	const result = await dialog.showOpenDialog(window, {
+		title: `Share a folder with ${peer.device.name}`,
+		buttonLabel: "Share folder",
+		properties: ["openDirectory"],
+	});
+	if (!result.canceled)
+		await command({ action: "setFileShare", peerId, path: result.filePaths[0] });
+});
 ipcMain.handle("lyra:pick-content", async (event, kind) => {
 	checkSender(event);
 	if (!["file", "media", "folder", "app"].includes(kind))

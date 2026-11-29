@@ -1,5 +1,6 @@
 #[cfg(target_os = "android")]
 mod android;
+mod files;
 pub mod model;
 mod playback;
 mod routing;
@@ -49,6 +50,7 @@ pub struct Engine {
     pub temporary_routes: Mutex<BTreeMap<String, String>>,
     pub screen_relays: Mutex<BTreeMap<String, screen::Relay>>,
     pub send_slots: Arc<tokio::sync::Semaphore>,
+    file_slots: Arc<tokio::sync::Semaphore>,
     pub shutdown: tokio::sync::watch::Sender<bool>,
     pub receiving: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub discovery: Mutex<Option<mdns_sd::ServiceDaemon>>,
@@ -150,6 +152,7 @@ impl Engine {
             temporary_routes: Mutex::new(BTreeMap::new()),
             local_media_address,
             send_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+            file_slots: Arc::new(tokio::sync::Semaphore::new(4)),
             shutdown,
             receiving: Mutex::new(BTreeMap::new()),
             discovery: Mutex::new(None),
@@ -284,7 +287,7 @@ impl Engine {
                 v
             })
             .collect();
-        json!({"protocol":1,"playback":self.playback_snapshot(),"capabilities":{"playback":1},"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"autoApproveScreen":p.auto_approve_screen,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"usbPeers": self.temporary_routes.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
+        json!({"protocol":1,"playback":self.playback_snapshot(),"capabilities":{"playback":1},"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"autoApproveScreen":p.auto_approve_screen,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"sharedFolder":journal.file_shares.get(&p.device.id).map(|s| &s.path),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"usbPeers": self.temporary_routes.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
             "autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
     }
     pub fn current_device(&self) -> Device {
@@ -316,6 +319,7 @@ impl Engine {
         let mut j = self.journal.lock().unwrap();
         let existed = j.peers.remove(id).is_some();
         j.peer_sessions.remove(id);
+        j.file_shares.remove(id);
 
         j.pairings.retain(|_, p| p.device.id != id);
         for t in j
@@ -418,7 +422,16 @@ impl Engine {
             .context("Unknown paired device")
     }
     pub async fn rpc(&self, d: &Device, action: &str, body: Value) -> Result<Value> {
-        let client = {
+        let (address, channel) = self.transfer_route(d, None).await?;
+        if action == "offer" {
+            if let Some(id) = body["id"].as_str() {
+                self.record_transfer_channel(id, &d.id, "send", channel);
+            }
+        }
+        self.rpc_at(d, &address, action, body).await
+    }
+    fn peer_client(&self, d: &Device) -> Result<reqwest::Client> {
+        Ok({
             let mut cache = self.clients.lock().unwrap();
             if let Some(client) = cache.get(&d.fingerprint) {
                 client.clone()
@@ -427,8 +440,10 @@ impl Engine {
                 cache.insert(d.fingerprint.clone(), client.clone());
                 client
             }
-        };
-        let address = self.route(d).await?;
+        })
+    }
+    async fn rpc_at(&self, d: &Device, address: &str, action: &str, body: Value) -> Result<Value> {
+        let client = self.peer_client(d)?;
         let body = if action == "ping" {
             json!({"device":self.current_device()})
         } else {
@@ -450,11 +465,11 @@ impl Engine {
         let response = match response {
             Ok(response) => response,
             Err(error) => {
-                self.forget_local_route(&d.id, &address);
+                self.forget_local_route(&d.id, address);
                 return Err(error.into());
             }
         };
-        self.confirm_local_route(d, &address);
+        self.confirm_local_route(d, address);
         let status = response.status();
         let body: Value = response.json().await?;
         if !status.is_success() {
@@ -532,6 +547,9 @@ impl Engine {
     }
     pub async fn command(self: &Arc<Self>, cmd: Value) -> Result<Value> {
         match cmd["action"].as_str().context("Missing command action")? {
+            "setFileShare" => self.set_file_share(&cmd),
+            "listRemoteFiles" => self.list_remote_files(&cmd).await,
+            "fetchRemoteFile" => self.fetch_remote_file(&cmd).await,
             "playbackStart" => self.playback_start(&cmd).await,
             "playbackAccept" | "playbackControl" | "playbackReport" => {
                 self.playback_command(&cmd).await

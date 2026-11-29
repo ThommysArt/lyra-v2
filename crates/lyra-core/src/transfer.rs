@@ -138,6 +138,7 @@ impl Engine {
                         started_at: now(),
                         bytes_per_second: 0.0,
                         metrics: Default::default(),
+                        channel: None,
                     },
                 );
             }
@@ -176,6 +177,7 @@ impl Engine {
                     started_at: now(),
                     bytes_per_second: 0.0,
                     metrics: Default::default(),
+                    channel: None,
                 },
             );
         }
@@ -349,7 +351,8 @@ impl Engine {
                             json!({"id":upload_id,"offset":upload_offset,"hash":hash}),
                         );
                         let request = async {
-                            let address = engine.route(&upload_peer).await?;
+                            let (address, channel) =
+                                engine.transfer_route(&upload_peer, None).await?;
                             let response = client
                                 .put(format!("{}/chunk/{}/{}", address, upload_id, upload_offset))
                                 .timeout(std::time::Duration::from_secs(3600))
@@ -374,6 +377,12 @@ impl Engine {
                                     value["error"].as_str().unwrap_or("Receiver write failed")
                                 );
                             }
+                            engine.record_transfer_channel(
+                                &upload_id,
+                                &upload_peer.id,
+                                "send",
+                                channel,
+                            );
                             Ok::<_, anyhow::Error>(value)
                         };
                         match await_upload(
@@ -505,7 +514,26 @@ impl Engine {
         }
         Ok(())
     }
-    pub async fn receive_offer(&self, peer: &str, v: Value) -> Result<Value> {
+    pub(crate) fn record_transfer_channel(
+        &self,
+        id: &str,
+        peer: &str,
+        direction: &str,
+        channel: crate::routing::Channel,
+    ) {
+        if let Some(transfer) = self.journal.lock().unwrap().transfers.get_mut(id) {
+            if transfer.peer_id == peer && transfer.direction == direction {
+                transfer.channel = Some(channel);
+            }
+        }
+    }
+
+    pub async fn receive_offer(
+        &self,
+        peer: &str,
+        v: Value,
+        channel: crate::routing::Channel,
+    ) -> Result<Value> {
         let id = v["id"].as_str().context("Missing transfer ID")?.to_string();
         let part = self.partial(&id)?;
         let kind = v["kind"].as_str().unwrap_or("file").to_string();
@@ -561,6 +589,7 @@ impl Engine {
                 started_at: now(),
                 bytes_per_second: 0.0,
                 metrics: Default::default(),
+                channel: Some(channel),
             }
         };
         OpenOptions::new()

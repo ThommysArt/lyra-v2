@@ -4,7 +4,7 @@ import { useState } from "react";
 import { View,  Linking } from "react-native";
 import type { ErrorBoundaryProps } from "expo-router";
 import Progress from "../../features/progress";
-import { bytes, orderedTransfers, transferSpeed } from "@lyra-v2/protocol";
+import { bytes, orderedTransfers, transferChannels, transferSpeed } from "@lyra-v2/protocol";
 import { useLyra } from "../../features/lyra";
 import { Page, Button, Symbol, useTheme } from "../../features/ui";
 export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
@@ -61,7 +61,7 @@ export default function Transfers() {
 							<Text style={[s.h2, { fontSize: 16 }]}>{t.name}</Text>
 							<Text style={s.small}>
 								{bytes(t.offset)} / {bytes(t.size)}
-								{transferSpeed(t) ? ` · ${transferSpeed(t)}` : ""} ·{" "}
+								{t.channel && ` · ${transferChannels[t.channel]}`}{transferSpeed(t) ? ` · ${transferSpeed(t)}` : ""} ·{" "}
 								{t.state === "finalizing" ? "Saving to Downloads" : t.state}
 							</Text>
 						</View>

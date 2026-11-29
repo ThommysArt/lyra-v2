@@ -15,6 +15,20 @@ export interface Pairing {
 	code: string;
 }
 export type ContentKind = "file" | "media" | "text" | "folder" | "app";
+export const transferChannels = { wifi: "Wi-Fi / LAN", usb: "USB", tailscale: "Tailscale" } as const;
+export type TransferChannel = keyof typeof transferChannels;
+export interface RemoteFile {
+	name: string;
+	directory: boolean;
+	size: number;
+}
+export interface RemoteFilePage {
+	entries: RemoteFile[];
+	next: string | null;
+	root: string;
+	grant: string;
+	channel: TransferChannel;
+}
 export interface Transfer {
  kind?: ContentKind;
 	id: string;
@@ -31,6 +45,7 @@ export interface Transfer {
 	startedAt: number;
 	bytesPerSecond?: number;
 	metrics?: Record<string, number>;
+	channel?: TransferChannel;
 }
 export interface EngineEvent {
 	seq: number;
@@ -51,7 +66,7 @@ export interface Snapshot {
 	protocol: number;
 	device: Device;
 	invite: string;
-	peers: { device: Device; online: boolean; confirmed: boolean; autoApproveScreen?: boolean; network?: { allowTailscale: boolean; endpoints: string[] } }[];
+	peers: { device: Device; online: boolean; confirmed: boolean; autoApproveScreen?: boolean; sharedFolder?: string | null; network?: { allowTailscale: boolean; endpoints: string[] } }[];
 	nearby: Device[];
 	pairings: Pairing[];
 	transfers: Transfer[];

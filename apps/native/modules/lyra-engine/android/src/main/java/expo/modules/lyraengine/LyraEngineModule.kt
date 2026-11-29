@@ -11,10 +11,13 @@ import android.system.OsConstants
 import java.io.File
 import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.Promise
 import expo.modules.interfaces.permissions.Permissions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -66,6 +69,16 @@ class LyraEngineModule:Module(){
   AsyncFunction("stageTextAsync"){text:String->Selection.text(appContext.reactContext!!,text).toString()}
   AsyncFunction("listAppsAsync"){Selection.apps(appContext.reactContext!!)}
   AsyncFunction("exportAppAsync"){id:String->Selection.app(appContext.reactContext!!,id).toString()}
+  AsyncFunction("listRemoteFilesAsync") Coroutine { request: String ->
+   withContext(Dispatchers.IO) {
+    check(LyraService.running) { "Start Lyra to connect your devices" }
+    val command = JSONObject(request).put("action", "listRemoteFiles").toString()
+    NativeBridge.result(NativeBridge.command(command)).toString()
+   }
+  }
+  AsyncFunction("fetchRemoteFileAsync") Coroutine { request: String, copyImage: Boolean ->
+   RemoteFiles.fetch(appContext.reactContext!!, JSONObject(request), copyImage)
+  }
   AsyncFunction("readTextAsync"){id:String->Selection.readText(appContext.reactContext!!,id)}
 
   AsyncFunction("receiveFolderAsync"){ReceiveFolder.current(appContext.reactContext!!)}
