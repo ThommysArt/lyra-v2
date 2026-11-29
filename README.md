@@ -18,13 +18,13 @@ Choose **Play on device** for a selected local video/audio file or a direct HTTP
 
 **Mirror screen** remains available for arbitrary app UI. Android has responsive and higher-resolution profiles, receiver congestion feedback, and optional permitted app audio. Fullscreen removes the phone frame and window controls; Escape and F11 exit/toggle fullscreen. Android follows system appearance across app UI, native controls, and share dialogs.
 
-**USB connection** can carry the existing paired sessions through an explicitly selected, authorized ADB device. An experimental Android Open Accessory mode is available without debugging, subject to hardware support and OS USB permissions/drivers. USB tethering can also provide a network route. An optional scrcpy comparison mirror requires the official scrcpy distribution on PATH. Existing identities and pairings remain in use.
+**USB connection** carries phone-to-computer mirroring and permitted app audio. Enable USB debugging and authorize the computer; Lyra automatically connects the already-paired physical phone. Start from Share screen on the phone or View screen on the computer, then choose USB cable or Wi-Fi / network. Both choices remain available with the cable connected. An experimental Android Open Accessory mode is available without debugging, subject to hardware support and OS USB permissions/drivers. USB tethering can also provide a network route. An optional scrcpy comparison mirror requires the official scrcpy distribution on PATH. Existing identities and pairings remain in use.
 
 AirPlay sending and Linux/Windows reception are described in [the AirPlay guide](docs/airplay/README.md). They remain separate adapters with their own compatibility boundaries. There is no account, public relay, or remote control. Folder selections are packaged as ZIP archives. Background availability follows Android's power and service rules. Force-stopping the app makes it unavailable until you start it again.
 
 ## Build
 
-Install Node 24, pnpm 10.33.2, and stable Rust. Android also requires Java 17, SDK platform `android-37.2`, build tools `37.0.0`, and NDK `27.1.12297006`. The build includes arm64 and x86_64, with Android 10 as the minimum OS.
+Install Node 24, pnpm 10.33.2, and stable Rust. Android also requires Java 17, SDK platform `android-37.0` or `android-37.2`, build tools `37.0.0`, and NDK `27.1.12297006`. The build includes arm64 and x86_64, with Android 10 as the minimum OS.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -44,7 +44,7 @@ export ANDROID_HOME="$HOME/Android/Sdk"
 
 APKs are collected into `releases/<channel>/<version>/`. Raw build outputs remain under `apps/native/android/app/build/outputs/apk/`. Local release APKs use Expo's development signing configuration for acceptance testing. Java/Kotlin shrinking is disabled in this preview so the release instrumentation runner can use shared Kotlin and AndroidX classes. Rust and Hermes still use release compilation. Distribution requires your own signing key. Native projects and engine libraries are generated and ignored. Expo Go cannot load the native engine or WebRTC module.
 
-For desktop development, run `pnpm dev:desktop`. If Ubuntu rejects the development Electron sandbox helper, `LYRA_DEV_NO_SANDBOX=1 pnpm dev:desktop` is available for local development. Packaged apps retain their normal sandbox configuration.
+For desktop development, run `pnpm dev:desktop`. On Linux, the launcher reuses the installed root-owned sandbox helper when Electron’s local helper is unconfigured. Development uses a separate profile and engine port, preserving the installed identity and pairing records.
 
 For Android development, build once with `./scripts/build-android.sh --development`, install the development APK, then run `pnpm --filter native dev` for Metro and Fast Refresh. See [development workflow](docs/development.md). UI changes do not require another native build. Standalone release APKs contain their JavaScript bundle and run without Metro.
 
@@ -70,6 +70,8 @@ The Electron media test uses generated canvas capture with real WebRTC and nativ
 The Android instrumentation test uses the installed JNI engine, service, Keystore, and MediaStore Downloads. Build test APKs with `./scripts/build-android.sh --tests`. Install the release APK and release androidTest APK on the emulator opened in the Device panel, then run `ANDROID_SERIAL=emulator-5554 pnpm test:android`. Emulator NAT and adb forwarding do not measure physical Wi-Fi performance.
 
 For a release-engine benchmark, stop heavy builds, run `pnpm engine:build`, then `node scripts/benchmark.mjs`. Reports are in `artifacts/`. The default transfers a 128 MiB random corpus three times in each direction, verifies saved files, and samples native RSS on Linux. `LYRA_BENCH_MB` and `LYRA_BENCH_RUNS` change the workload. See [physical acceptance](docs/physical-acceptance.md) for Pixel, Windows, and comparative LocalSend measurements.
+
+Desktop development uses a separate profile and available Vite/engine ports, so `pnpm dev:desktop` can run alongside the installed app. Run `pnpm test:desktop-dev` for the real launcher regression check and `pnpm test:identity` for identity-preservation checks. See [startup and screen audio](docs/startup-and-screen-audio.md) for keyring recovery, Linux build dependencies, and audio capture limits.
 
 ## Implementation
 

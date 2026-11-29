@@ -44,8 +44,8 @@ object NativeCapture {
   val requestId=sessionId
   activity.runOnUiThread { activity.startActivity(Intent(activity,LyraCaptureActivity::class.java).putExtra("sessionId",requestId)) }
  }
- @Synchronized fun cancel(context:Context,expected:String?=null){if(expected!=null&&expected!=sessionId)return;target=null;stopped=true;promise?.reject("SCREEN_CANCELLED","Screen sharing stopped",null);promise=null;context.stopService(Intent(context,LyraCaptureService::class.java))}
- @Synchronized fun fail(message:String,expected:String?=null){if(expected!=null&&expected!=sessionId)return;error=message;promise?.reject("SCREEN_CAPTURE",message,null);promise=null}
+ @Synchronized fun cancel(context:Context,expected:String?=null){if(expected!=null&&expected!=sessionId)return;target=null;stopped=true;error="";limitation="";promise?.reject("SCREEN_CANCELLED","Screen sharing stopped",null);promise=null;context.stopService(Intent(context,LyraCaptureService::class.java))}
+ @Synchronized fun fail(message:String,expected:String?=null){if(stopped||(expected!=null&&expected!=sessionId))return;error=message;promise?.reject("SCREEN_CAPTURE",message,null);promise=null}
  @Synchronized fun ready(expected:String):Boolean {if(expected!=sessionId||target==null)return false;active=true;promise?.resolve(null);promise=null;return true}
  @Synchronized fun ended(expected:String){if(expected==sessionId){active=false;stopped=true}}
  @Synchronized fun format(expected:String,w:Int,h:Int,name:String){if(expected==sessionId){width=w;height=h;encoder=name}}
@@ -172,7 +172,7 @@ class LyraCaptureService:Service(){
   if(previousBitrate!=NativeCapture.bitrate)try{codec?.setParameters(Bundle().apply{putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE,NativeCapture.bitrate)})}catch(_:Exception){}
  }}
  @Suppress("MissingPermission") private fun startAudio(){
-  if(Build.VERSION.SDK_INT<29||ContextCompat.checkSelfPermission(this,android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return
+  if(Build.VERSION.SDK_INT<29||ContextCompat.checkSelfPermission(this,android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){NativeCapture.limitation="App audio requires recording permission. Video sharing continues.";return}
   try{
    val capture=AudioPlaybackCaptureConfiguration.Builder(projection!!).addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME).build()
    val format=AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build()

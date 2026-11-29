@@ -41,6 +41,8 @@
     "test:slow-transfer": "node scripts/slow-transfer-smoke.mjs",
     "test:desktop-pairing": "node scripts/desktop-pairing-smoke.mjs",
     "test:playback": "node scripts/playback-smoke.mjs",
+    "test:desktop-dev": "node scripts/dev-desktop-smoke.mjs",
+    "test:identity": "node --test apps/desktop/src/protection.test.cjs",
     "test:usb": "node --test apps/desktop/src/usb.test.cjs apps/desktop/src/accessory.test.cjs"
   },
   "dependencies": {

@@ -57,6 +57,7 @@
       "src/airplay.cjs",
       "src/airplay-receiver.cjs",
       "src/airplay-rtp.cjs",
+      "src/protection.cjs",
       "src/usb.cjs",
       "src/accessory.cjs"
     ],

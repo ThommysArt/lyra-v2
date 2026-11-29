@@ -228,3 +228,198 @@ test("shutdown removes owned ADB mappings when the engine stops replying", async
 		"-s phone reverse --remove tcp:45678",
 	]);
 });
+
+for (const missing of ["device", "forward", "reverse"]) {
+	test(`USB refresh clears stale routes after losing ${missing} and allows reconnect`, async () => {
+		let lost = false;
+		let listingFailed = false;
+		const commands = [];
+		const removed = [];
+		const usb = createUsb({
+			run: async (_file, args) => {
+				if (args[0] === "devices")
+					return {
+						stdout:
+							"List of devices attached\n" +
+							(lost && missing === "device" ? "" : "phone device usb:1-2\n"),
+					};
+				if (args.includes("--list")) {
+					if (listingFailed) throw Error("ADB unavailable");
+					const direction = args.includes("forward") ? "forward" : "reverse";
+					return {
+						stdout:
+							lost && missing === direction
+								? ""
+								: direction === "forward"
+									? "phone tcp:34567 tcp:53329\nother tcp:1234 tcp:5555\n"
+									: "UsbFfs tcp:45678 tcp:53328\nUsbFfs tcp:8766 tcp:8766\n",
+					};
+				}
+				if (args.includes("--remove")) removed.push(args);
+				return { stdout: args.includes("forward") ? "34567" : "45678" };
+			},
+			command: async (cmd) => {
+				commands.push(cmd);
+				return cmd.action === "snapshot"
+					? {
+							device: { address: "https://127.0.0.1:53328" },
+							peers: [
+								{
+									confirmed: true,
+									device: {
+										id: "peer",
+										platform: "android",
+										address: "https://127.0.0.1:53329",
+									},
+								},
+							],
+						}
+					: {};
+			},
+		});
+		await usb.connect("peer", "phone");
+		await usb.refresh();
+		assert.equal(usb.status().routes.length, 1);
+		listingFailed = true;
+		await assert.rejects(usb.refresh(), /ADB unavailable/);
+		assert.equal(usb.status().routes.length, 1);
+		listingFailed = false;
+		lost = true;
+		await usb.refresh();
+		assert.equal(usb.status().routes.length, 0);
+		assert.ok(
+			commands.some(
+				(c) => c.action === "setTemporaryRoute" && c.address === null,
+			),
+		);
+		assert.ok(
+			commands.some(
+				(c) => c.action === "tunnelPeerRoute" && c.address === null,
+			),
+		);
+		assert.deepEqual(removed.map((a) => a.at(-1)).sort(), [
+			"tcp:34567",
+			"tcp:45678",
+		]);
+		lost = false;
+		await usb.connect("peer", "phone");
+		assert.equal(usb.status().routes.length, 1);
+		await usb.close();
+	});
+}
+
+test("USB auto-discovery pins the paired identity, repairs lost mappings and respects disconnect until unplug", async () => {
+	let attached = true,
+		nextPort = 41000;
+	const mappings = new Map();
+	const verified = [];
+	const activePeers = new Set();
+	const phoneRoutes = new Set();
+	const usb = createUsb({
+		run: async (_file, args) => {
+			if (args[0] === "devices")
+				return {
+					stdout:
+						"List of devices attached\n" +
+						(attached
+							? "phone device usb:1-5 model:Pixel_6\nlocked unauthorized usb:1-6\nemulator-5554 device model:sdk\n"
+							: ""),
+				};
+			const kind = args.includes("forward") ? "forward" : "reverse";
+			if (args.includes("--list"))
+				return {
+					stdout: [...mappings]
+						.filter(([key]) => key.startsWith(kind + ":"))
+						.map(
+							([key, value]) =>
+								`${kind === "forward" ? "phone" : "UsbFfs"} ${key.slice(kind.length + 1)} ${value}`,
+						)
+						.join("\n"),
+				};
+			if (args.includes("--remove")) {
+				mappings.delete(kind + ":" + args.at(-1));
+				return { stdout: "" };
+			}
+			const port = String(++nextPort);
+			mappings.set(kind + ":tcp:" + port, args.at(-1));
+			return { stdout: port };
+		},
+		command: async (cmd) => {
+			if (cmd.action === "snapshot")
+				return {
+					device: { address: "https://192.168.1.2:53328" },
+					usbPeers: [...activePeers],
+					peers: [
+						{
+							confirmed: true,
+							device: {
+								id: "wrong",
+								platform: "android",
+								address: "https://192.168.1.3:53328",
+							},
+						},
+						{
+							confirmed: true,
+							device: {
+								id: "pixel",
+								platform: "android",
+								address: "https://192.168.1.4:53328",
+							},
+						},
+						{
+							confirmed: false,
+							device: {
+								id: "unpaired",
+								platform: "android",
+								address: "https://192.168.1.5:53328",
+							},
+						},
+					],
+				};
+			if (cmd.action === "setTemporaryRoute" && cmd.address) {
+				verified.push(cmd.peerId);
+				if (cmd.peerId !== "pixel") throw Error("Certificate mismatch");
+				activePeers.add(cmd.peerId);
+			}
+			if (cmd.action === "setTemporaryRoute" && !cmd.address)
+				activePeers.delete(cmd.peerId);
+			if (cmd.action === "tunnelPeerRoute") {
+				if (cmd.address) phoneRoutes.add(cmd.peerId);
+				else phoneRoutes.delete(cmd.peerId);
+			}
+			return {};
+		},
+	});
+	await usb.autoConnect();
+	assert.deepEqual(verified, ["wrong", "pixel"]);
+	assert.equal(usb.status().routes[0].peerId, "pixel");
+	assert.equal(mappings.size, 2);
+	phoneRoutes.clear(); // A phone engine restart loses only its reverse route.
+	await usb.autoConnect();
+	assert.deepEqual(verified, ["wrong", "pixel"]);
+	assert.equal(phoneRoutes.has("pixel"), true);
+	assert.equal(mappings.size, 2);
+	await usb.suspend("pixel");
+	await usb.autoConnect();
+	assert.equal(usb.status().routes.length, 0);
+	await usb.autoConnect("pixel");
+	assert.equal(usb.status().routes[0].peerId, "pixel");
+	await usb.suspend("pixel");
+	attached = false;
+	await usb.autoConnect();
+	attached = true;
+	await usb.autoConnect();
+	assert.equal(usb.status().routes[0].peerId, "pixel");
+	// The engine can reject a route even while both ADB mappings survive.
+	activePeers.delete("pixel");
+	await usb.autoConnect();
+	assert.equal(activePeers.has("pixel"), true);
+	assert.equal(mappings.size, 2);
+	// Simulate loss of a forward mapping while the cable remains connected.
+	mappings.delete("forward:tcp:" + usb.status().routes[0].forward);
+	await usb.autoConnect();
+	assert.equal(usb.status().routes[0].peerId, "pixel");
+	assert.equal(mappings.size, 2);
+	await usb.close();
+	assert.equal(mappings.size, 0);
+});

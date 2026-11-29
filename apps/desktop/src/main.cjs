@@ -19,8 +19,16 @@ const path = require("node:path");
 const os = require("node:os");
 const readline = require("node:readline");
 const crypto = require("node:crypto");
-if (process.env.LYRA_TEST_DATA_DIR && !app.isPackaged)
-	app.setPath("userData", path.resolve(process.env.LYRA_TEST_DATA_DIR));
+if (
+	!app.isPackaged &&
+	(process.env.LYRA_DEV_DATA_DIR || process.env.LYRA_TEST_DATA_DIR)
+)
+	app.setPath(
+		"userData",
+		path.resolve(
+			process.env.LYRA_DEV_DATA_DIR || process.env.LYRA_TEST_DATA_DIR,
+		),
+	);
 const viewerWindows = new Set();
 const viewerGeometry = new WeakMap();
 const playbackNotices = new Set();
@@ -164,22 +172,10 @@ ipcMain.handle("lyra:airplay-receiver", async (event, value) => {
 	throw new Error("Invalid receiver command");
 });
 function protectKey() {
-	const dir = app.getPath("userData");
-	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const keyPath = path.join(dir, "protection.key");
-	if (
-		!safeStorage.isEncryptionAvailable() ||
-		(process.platform === "linux" &&
-			safeStorage.getSelectedStorageBackend() === "basic_text")
-	)
-		throw new Error(
-			"Unlock your desktop keyring to protect Lyra’s identity, then restart Lyra.",
-		);
-	if (fs.existsSync(keyPath))
-		return safeStorage.decryptString(fs.readFileSync(keyPath));
-	const key = crypto.randomBytes(32).toString("base64");
-	fs.writeFileSync(keyPath, safeStorage.encryptString(key), { mode: 0o600 });
-	return key;
+	return require("./protection.cjs").protectKey(
+		app.getPath("userData"),
+		safeStorage,
+	);
 }
 function startEngine() {
 	readyPromise = new Promise((resolve, reject) => {
@@ -377,7 +373,10 @@ async function makeWindow() {
 				process.platform === "linux" &&
 				process.env.XDG_SESSION_TYPE === "wayland"
 			) {
-				callback({ video: sources[0] });
+				callback({
+					video: sources[0],
+					...(process.platform === "win32" ? { audio: "loopback" } : {}),
+				});
 				return;
 			}
 			const choice = await dialog.showMessageBox(window, {
@@ -391,7 +390,10 @@ async function makeWindow() {
 				callback({});
 				return;
 			}
-			callback({ video: sources[choice.response] });
+			callback({
+				video: sources[choice.response],
+				...(process.platform === "win32" ? { audio: "loopback" } : {}),
+			});
 		} catch {
 			callback({});
 		}
@@ -472,14 +474,18 @@ ipcMain.handle("lyra:usb", (event, value) => {
 			return accessory.connect(value.peerId, value.id);
 		}
 		if (value?.action === "accessoryDisconnect") return accessory.disconnect();
+		if (value?.action === "autoConnect")
+			return accessory.status()
+				? usb.status().routes
+				: usb.autoConnect(value.peerId);
 		if (value?.action === "list")
-			return { devices: await usb.list(), ...usb.status() };
+			return { devices: await usb.refresh(), ...usb.status() };
 		if (value?.action === "connect") {
 			if (accessory.status()?.peerId === value.peerId)
 				await accessory.disconnect();
 			return usb.connect(value.peerId, value.serial);
 		}
-		if (value?.action === "disconnect") return usb.disconnect(value.peerId);
+		if (value?.action === "disconnect") return usb.suspend(value.peerId);
 		if (value?.action === "mirror") return usb.mirror(value.serial);
 		throw new Error("Unknown USB action");
 	});
@@ -782,6 +788,23 @@ app
 		pendingFiles = sharedArgs(process.argv.slice(app.isPackaged ? 1 : 2));
 		startEngine();
 		await makeWindow();
+		const discoverUsb = async () => {
+			if (quit) return;
+			try {
+				await usbQueue(async () => {
+					if (!quit && !accessory.status()) await usb.autoConnect();
+				});
+			} catch {
+				/* ADB is optional; accessory mode remains available. */
+			}
+			if (!quit) setTimeout(discoverUsb, 3000).unref();
+		};
+		if (
+			!process.env.LYRA_TEST_DATA_DIR &&
+			process.env.LYRA_DISABLE_USB_AUTOCONNECT !== "1"
+		)
+			void discoverUsb();
+
 		const icon = nativeImage
 			.createFromPath(path.join(__dirname, "../resources/tray.png"))
 			.resize({ width: 24, height: 24 });

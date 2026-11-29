@@ -282,6 +282,42 @@ async fn native_viewer_capabilities_require_pairing_and_are_single_use() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+    // An explicit USB screen choice must not fall back to the reachable network.
+    let screen_target = json!({"fingerprint": b.device.fingerprint,
+        "url": format!("{}/screen-upload/{}", b.device.address, "a".repeat(64)), "connection":"usb"});
+    assert!(a
+        .command(
+            json!({"action":"resolveScreenTarget", "peerId":b.device.id, "target":screen_target})
+        )
+        .await
+        .is_err());
+    a.temporary_routes
+        .lock()
+        .unwrap()
+        .insert(b.device.id.clone(), "https://127.0.0.1:1".into());
+    let usb = a
+        .command(
+            json!({"action":"resolveScreenTarget", "peerId":b.device.id, "target":screen_target}),
+        )
+        .await
+        .unwrap();
+    assert!(usb["url"]
+        .as_str()
+        .unwrap()
+        .starts_with("https://127.0.0.1:1/screen-upload/"));
+    let mut network_target = screen_target.clone();
+    network_target["connection"] = json!("network");
+    let network = a
+        .command(
+            json!({"action":"resolveScreenTarget", "peerId":b.device.id, "target":network_target}),
+        )
+        .await
+        .unwrap();
+    assert!(network["url"]
+        .as_str()
+        .unwrap()
+        .starts_with(&format!("{}/screen-upload/", b.device.address)));
+    a.temporary_routes.lock().unwrap().remove(&b.device.id);
     let target = b.prepare_screen(&a.device.id, &session).unwrap();
     let client = security::client(&b.device.fingerprint).unwrap();
     let invalid = format!("{}/screen-view/invalid", b.current_device().address);
@@ -617,8 +653,42 @@ async fn disabled_overlay_is_never_probed_and_enabled_failure_is_bounded() {
     );
     let start = std::time::Instant::now();
     assert!(a.route(&unreachable).await.is_err());
-    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
     a.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn network_route_accepts_slow_pinned_tls_without_using_usb() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "A", &security::random_key()).await;
+    let b = engine(&db, "B", &security::random_key()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("https://{}", listener.local_addr().unwrap());
+    let upstream = b.device.address.trim_start_matches("https://").to_owned();
+    let proxy = tokio::spawn(async move {
+        loop {
+            let (mut incoming, _) = listener.accept().await.unwrap();
+            let upstream = upstream.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                if let Ok(mut outgoing) = tokio::net::TcpStream::connect(upstream).await {
+                    let _ = tokio::io::copy_bidirectional(&mut incoming, &mut outgoing).await;
+                }
+            });
+        }
+    });
+    let mut peer = b.device.clone();
+    peer.address = address.clone();
+    peer.endpoints.clear();
+    a.temporary_routes.lock().unwrap().insert(peer.id.clone(), b.device.address.clone());
+    assert_eq!(a.network_route(&peer).await.unwrap(), address);
+    // A longer deadline must not bypass the paired certificate pin.
+    peer.fingerprint = "0".repeat(64);
+    assert!(a.network_route(&peer).await.is_err());
+    proxy.abort();
+    a.stop();
+    b.stop();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

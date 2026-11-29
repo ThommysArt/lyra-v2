@@ -1,3 +1,4 @@
+import { ScreenConnectionDrawer } from "../../features/screen-connection";
 import { PlaybackPanel } from "../../features/playback";
 import {AirPlay} from "../../features/airplay";
 import {Text} from "../../features/text";
@@ -18,6 +19,7 @@ export default function Devices() {
 
 	const {
 		snapshot,
+ screen,
 		running,
 		start,
 		run,
@@ -27,7 +29,9 @@ export default function Devices() {
 		connect,
 		sendFiles,
 	} = useLyra();
-	const scanner = useScanner();
+	const [screenSetup, setScreenSetup] = useState<{peerId: string; mode: "share" | "view"} | null>(null);
+ useEffect(() => { if (screen.status === "incoming") setScreenSetup(null); }, [screen.status]);
+ const scanner = useScanner();
 	const [myCode, setMyCode] = useState(false);
 	const peers = snapshot?.peers ?? [];
 	const router = useRouter();
@@ -46,6 +50,7 @@ export default function Devices() {
 			}
 		>
 			<PairApprovals />
+ {screenSetup && <ScreenConnectionDrawer peerId={screenSetup.peerId} mode={screenSetup.mode} close={() => setScreenSetup(null)}/>}
 			<ScreenPlayer />
             <PlaybackPanel/>
             <AirPlay />
@@ -134,13 +139,11 @@ export default function Devices() {
 							<View style={s.actions}>
 								<Button
 									title="Share screen"
-									disabled={!p.online}
-									onPress={() => run(() => media.current!.share(p.device.id))}
+									onPress={() => setScreenSetup({peerId:p.device.id, mode:"share"})}
 								/>
 								<Button
 									title="View screen"
-									disabled={!p.online}
-									onPress={() => run(() => media.current!.view(p.device.id))}
+									onPress={() => setScreenSetup({peerId:p.device.id, mode:"view"})}
 								/>
 							</View>
 						</View>

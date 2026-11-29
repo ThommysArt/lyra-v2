@@ -45,6 +45,7 @@ export interface PlaybackSession {
  error: string; url?: string; mime?: string;
 }
 export interface Snapshot {
+ usbPeers?: string[];
  playback?: PlaybackSession[];
 	downloads?: string;
 	protocol: number;
