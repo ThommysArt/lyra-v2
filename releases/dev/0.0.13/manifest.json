@@ -10,56 +10,60 @@
       "name": "Lyra-dev0.0.13-android-universal.apk",
       "platform": "android",
       "architecture": "universal",
-      "bytes": 184537472,
-      "sha256": "202e2ea39ed304bc66d413a343593e5f192aff4d772f3275cb17271573176cde",
-      "sourceRevision": "cf32df7248171df2bf54e40f4141dab3ecba1c0a",
+      "bytes": 175759865,
+      "sha256": "a3a4aea8f208387f5395f5298c12327a3e771f8a954f08e862c37b503f8e8604",
+      "sourceRevision": "ed613cbf7cef41d9a17d038b670c7cb7306f1c2b",
       "workingTree": "modified",
-      "packagedAt": "2026-11-22T20:47:11.166Z",
+      "packagedAt": "2026-11-29T16:34:50.885Z",
       "verification": {
         "status": "passed",
         "checks": [
+          "full standard build-android.sh completed successfully",
           "APK signature matches installed signing identity",
-          "Hermes bytecode version matches native base",
-          "68 bundle resource names present in base",
-          "64 native libraries and 16 KB ZIP alignment",
+          "64 native libraries; 16 KB ELF and ZIP alignment",
           "installed on authorized Pixel 6 with install -r",
-          "dev0.0.13 versionCode 14; existing pairing retained",
-          "Wi-Fi-off USB mirroring; sharing enabled before route setup"
+          "dev0.0.13 versionCode 14; existing desktop pairing retained",
+          "phone-initiated USB and desktop-initiated Wi-Fi sharing deliver moving video and nonzero app audio",
+          "Wi-Fi enabled and USB connected during both route tests",
+          "sustained upload verified from loopback for USB and LAN for network",
+          "remote stop returns to idle without socket failure"
         ]
       },
-      "buildMethod": "matching native base + current Expo Hermes bundle + freshly compiled Rust engine",
-      "nativeBaseSha256": "764ac72838831e2dbe7cbe0fa760eee47df655c8be4599b4b64971c2195e79a6"
+      "buildMethod": "full Gradle standalone build: current Java/Kotlin module, Rust arm64/x86_64 libraries, Expo Hermes bundle"
     },
     {
       "name": "Lyra-dev0.0.13-linux-x64.AppImage",
       "platform": "linux",
       "architecture": "x64",
-      "bytes": 141948864,
-      "sha256": "7c117be4f515875ee4cb80ed347378c808ad5a23049b6f4a89f29344311ae45a",
-      "sourceRevision": "cf32df7248171df2bf54e40f4141dab3ecba1c0a",
+      "bytes": 141653932,
+      "sha256": "ca34292624ab83af64620dd9df96f9eedc0b2078df893103e1bf8d49213a7b3e",
+      "sourceRevision": "ed613cbf7cef41d9a17d038b670c7cb7306f1c2b",
       "workingTree": "modified",
-      "packagedAt": "2026-11-22T20:47:05.371Z",
+      "packagedAt": "2026-11-29T16:31:36.434Z",
       "verification": {
         "status": "passed",
         "checks": [
           "installed SHA-256 matches staged artifact",
           "dev0.0.13 label in installed UI",
-          "identity and three pairings preserved",
-          "native USB binding loads",
-          "Pixel 6 Wi-Fi-off View via USB reconnects from disconnected state",
-          "USB viewer receives video"
+          "original identity and all three pairings preserved",
+          "installed application startup verification passes without renderer errors",
+          "Pixel 6 USB and Wi-Fi video plus nonzero audio and output scheduling",
+          "TCP upload counters independently verify each chosen route while Wi-Fi stays enabled",
+          "clean screen stop on both transports",
+          "root pnpm dev:desktop launcher starts sandboxed with a separate profile and available ports"
         ]
-      }
+      },
+      "buildMethod": "standard build-desktop.sh; current Rust engine, desktop bundle, freshly built Go and CMake AirPlay helpers"
     },
     {
       "name": "Lyra-dev0.0.13-linux-x64.deb",
       "platform": "linux",
       "architecture": "x64",
-      "bytes": 139679042,
-      "sha256": "ede1c1350aee8ee953283d6872b2e9d2b1931a44855b583ead90eeacf3105315",
-      "sourceRevision": "cf32df7248171df2bf54e40f4141dab3ecba1c0a",
+      "bytes": 139383322,
+      "sha256": "e6072dc4b57697dcd719af748bcd528034b86ea5b1327c842aaff6f9c8962aae",
+      "sourceRevision": "ed613cbf7cef41d9a17d038b670c7cb7306f1c2b",
       "workingTree": "modified",
-      "packagedAt": "2026-11-22T20:46:54.153Z",
+      "packagedAt": "2026-11-29T16:31:34.599Z",
       "verification": {
         "status": "not-recorded"
       }
@@ -68,11 +72,11 @@
       "name": "Lyra-dev0.0.13-linux-x64.tar.gz",
       "platform": "linux",
       "architecture": "x64",
-      "bytes": 143239952,
-      "sha256": "dee80974c30a915dcf6fd7815ac9ea981b4daa16d9e144768b6b432d08adf7d0",
-      "sourceRevision": "cf32df7248171df2bf54e40f4141dab3ecba1c0a",
+      "bytes": 142942161,
+      "sha256": "6d143243a114ea5022bed5b18a6dbec20896f8535e7fce31c60b90d9a2cad470",
+      "sourceRevision": "ed613cbf7cef41d9a17d038b670c7cb7306f1c2b",
       "workingTree": "modified",
-      "packagedAt": "2026-11-22T20:47:04.675Z",
+      "packagedAt": "2026-11-29T16:31:35.573Z",
       "verification": {
         "status": "not-recorded"
       }
