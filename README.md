@@ -24,7 +24,7 @@ AirPlay sending and Linux/Windows reception are described in [the AirPlay guide]
 
 ## Build
 
-Install Node 24, pnpm 10.33.2, and stable Rust. Android also requires Java 17, SDK platform `android-37.2`, build tools `37.0.0`, and NDK `27.1.12297006`. The build includes arm64 and x86_64, with Android 10 as the minimum OS.
+Install Node 24, pnpm 10.33.2, and stable Rust. Android also requires Java 17, SDK platform `android-37.0` or `android-37.2`, build tools `37.0.0`, and NDK `27.1.12297006`. The build includes arm64 and x86_64, with Android 10 as the minimum OS.
 
 ```sh
 pnpm install --frozen-lockfile
