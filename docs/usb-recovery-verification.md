@@ -28,7 +28,7 @@ Launch that recovery-only QA process with `LYRA_DISABLE_USB_AUTOCONNECT=1` to in
 
 Physical Pixel 6 accessory setup and short moving-pattern tests passed before the screen chooser change, including pending approval, connection status, disconnect status, and approximately 30 fps. The device panel must be closed for video measurements: its simultaneous scrcpy capture caused hardware encoder stalls. These short functional tests do not establish sustained performance or glass-to-glass latency.
 
-## Current physical acceptance and build provenance
+## Historical November 22 acceptance and build provenance
 
 The current screen chooser passed on the physical Pixel 6 with Wi-Fi disabled, using the authorized ADB USB tunnel. Both the phone's Share screen → USB cable and the desktop's View screen → USB cable started native capture, passed consent, and delivered frames to a viewer labeled USB. The phone's existing paired identity was retained. These are functional route tests, not a glass-to-glass latency comparison.
 
@@ -38,10 +38,16 @@ The full Android Gradle build did not complete: disk pressure stopped its daemon
 
 The desktop was rebuilt and installed with all three pairings and the existing identity preserved. After tool-cache removal prevented rebuilding the unchanged AirPlay helpers, final packaging reused their previously built matching binaries and the local matching Electron distribution. The current desktop source, renderer bundle, and Rust engine are included in that installed AppImage.
 
-## Disabled-button regression
+## Historical disabled-button regression
 
 The previous acceptance test prepared a USB route manually before opening the sharing chooser. It missed the user's initial state: a connected cable with no route yet, which disabled Share via USB indefinitely. Both primary actions now remain available while disconnected and perform connection setup or wait for it.
 
 The physical Pixel 6 regression check starts with Wi-Fi off, the desktop closed, and no Lyra ADB mappings. Share via USB is enabled on the phone. Pressing it displays Connecting USB; starting the installed desktop discovers the paired phone and reaches Android's capture approval without manual USB setup. The USB viewer then receives video. Cancellation while waiting is also checked before opening the desktop. Desktop acceptance starts from Disconnect USB, verifies View via USB remains enabled, and uses that action to reconnect and request phone capture. Video is measured with the Device panel closed to avoid simultaneous hardware capture.
 
 Unit coverage checks pinned identity selection, excluding unauthorized devices and emulators, avoiding repeated probes once connected, disconnect suspension, explicit resume, cable reconnection and lost-mapping repair. Local checks include 14 USB/accessory tests, 15 screen protocol tests, native text validation and both app type checks. Installation reports verify dev0.0.13 and preservation of the existing desktop identity and three pairings; Android upgrades use install -r and retain the phone pairing.
+
+## November 29 installation and audio validation
+
+Current validation keeps Wi-Fi enabled and the USB cable connected. Phone-initiated USB and desktop-initiated network sharing deliver moving video and nonzero app audio on the physical Pixel 6. The receiver schedules audio output, and sustained TCP upload counters verify the chosen transport independently of its label. Normal receiver stop returns the phone to idle without a socket failure. USB discovery repairs lost engine routes even when ADB mappings survive. The delayed network probe regression covers a busy but reachable Wi-Fi link.
+
+The current standalone APK uses a full Gradle build of the Java/Kotlin module, Rust libraries and Hermes bundle. The standard build script succeeds incrementally. The desktop build freshly compiles the Go and CMake helpers, updates the local installation and verifies its release hash. Both installations retain their original identities and pairing records. The desktop dev launcher also passes an actual isolated, sandboxed startup test. The earlier APK repack and reused-helper limitations above are historical; accessory reconnect remains experimental. See [startup and screen audio](startup-and-screen-audio.md) for the fixes, test scope and remaining audio limitations.

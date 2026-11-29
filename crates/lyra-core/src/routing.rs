@@ -197,7 +197,9 @@ impl Engine {
             self.confirm_local_route(device, &device.address);
             return Ok(device.address.clone());
         }
-        // Each tier has a fixed deadline, regardless of the number of stale interfaces.
+        // TLS plus the HTTP probe needs several round trips. A busy Wi-Fi link
+        // can exceed 1.2s even though it is reachable. Keep each tier bounded
+        // independently of the number of stale interfaces.
         for is_overlay in [false, true] {
             if is_overlay && !policy.allow_tailscale {
                 break;
@@ -209,7 +211,7 @@ impl Engine {
                 probes.spawn(async move {
                     client
                         .get(format!("{address}/"))
-                        .timeout(Duration::from_millis(1200))
+                        .timeout(Duration::from_secs(4))
                         .send()
                         .await
                         .ok()
