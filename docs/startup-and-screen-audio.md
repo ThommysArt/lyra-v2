@@ -12,7 +12,7 @@ Desktop WebRTC capture requests audio. Windows supplies system loopback through 
 
 Transport acceptance must leave Wi-Fi enabled and choose each transport explicitly. USB must use the pinned cable route, and network must bypass that route even while the cable remains connected. Receiving audio packets, receiving a nonzero signal, and scheduling output are separate checks from verifying video presentation.
 
-USB discovery also checks the engine route table. A transport error can clear the pinned engine route while both ADB mappings still exist. The desktop now drops that stale setup and reconnects rather than retaining a misleading connected label. Unit coverage exercises this state independently of cable and mapping loss.
+USB discovery also checks the engine route table. A transport error can clear the pinned engine route while both ADB mappings still exist. The desktop now drops that stale setup and reconnects rather than retaining a misleading connected label. Discovery also reannounces the pinned reverse route so a restarted phone can initiate USB sharing even when its ADB mappings survived. Unit coverage exercises lost engine routes on either endpoint independently of cable and mapping loss.
 
 ## Local validation
 

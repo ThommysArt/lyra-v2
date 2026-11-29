@@ -314,6 +314,7 @@ test("USB auto-discovery pins the paired identity, repairs lost mappings and res
 	const mappings = new Map();
 	const verified = [];
 	const activePeers = new Set();
+	const phoneRoutes = new Set();
 	const usb = createUsb({
 		run: async (_file, args) => {
 			if (args[0] === "devices")
@@ -382,6 +383,10 @@ test("USB auto-discovery pins the paired identity, repairs lost mappings and res
 			}
 			if (cmd.action === "setTemporaryRoute" && !cmd.address)
 				activePeers.delete(cmd.peerId);
+			if (cmd.action === "tunnelPeerRoute") {
+				if (cmd.address) phoneRoutes.add(cmd.peerId);
+				else phoneRoutes.delete(cmd.peerId);
+			}
 			return {};
 		},
 	});
@@ -389,8 +394,11 @@ test("USB auto-discovery pins the paired identity, repairs lost mappings and res
 	assert.deepEqual(verified, ["wrong", "pixel"]);
 	assert.equal(usb.status().routes[0].peerId, "pixel");
 	assert.equal(mappings.size, 2);
+	phoneRoutes.clear(); // A phone engine restart loses only its reverse route.
 	await usb.autoConnect();
 	assert.deepEqual(verified, ["wrong", "pixel"]);
+	assert.equal(phoneRoutes.has("pixel"), true);
+	assert.equal(mappings.size, 2);
 	await usb.suspend("pixel");
 	await usb.autoConnect();
 	assert.equal(usb.status().routes.length, 0);

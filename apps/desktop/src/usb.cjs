@@ -98,8 +98,22 @@ function createUsb({
 		for (const device of attached.filter(
 			(d) => d.usb && d.state === "device",
 		)) {
-			if ([...routes.values()].some((r) => r.serial === device.serial))
-				continue;
+			const existing = [...routes.values()].find(
+				(r) => r.serial === device.serial,
+			);
+			if (existing) {
+				try {
+					// The phone may have restarted without losing its ADB mappings.
+					await command({
+						action: "tunnelPeerRoute",
+						peerId: existing.peerId,
+						address: `https://127.0.0.1:${existing.reverse}`,
+					});
+					continue;
+				} catch {
+					await disconnect(existing.peerId);
+				}
+			}
 			for (const peer of snapshot.peers.filter(
 				(p) =>
 					p.confirmed &&
