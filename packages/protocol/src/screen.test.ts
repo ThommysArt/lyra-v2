@@ -491,3 +491,20 @@ test("an older peer cannot silently ignore an explicit USB selection", async () 
  assert.match(state.error,/Update Lyra on both devices/);
  await phone.stop();
 });
+
+test("native receiver queues stop before closing the upload and late socket errors stay idle", async () => {
+ let phone!: ScreenController, desktop!: ScreenController;
+ let phoneState: ScreenState={status:"idle"};const order:string[]=[];
+ const base={id:()=>id,makePeer:()=>{throw Error("No WebRTC expected")},capture:async()=>{throw Error("No JS capture expected")}};
+ phone=new ScreenController({...base,nativeSender:{start:async()=>{},stop:async()=>{order.push("sender stopped")}},send:async(_,m)=>desktop.receive("phone",m),update:s=>{phoneState=s}});
+ desktop=new ScreenController({...base,nativeReceiver:{isNativePeer:()=>true,prepare:async()=>({url:"https://desktop/screen-upload/token",fingerprint:"pin",viewUrl:"https://localhost/private"}),stop:async()=>{order.push("upload closed");await phone.nativeStatus({sessionId:id,error:"SocketException"})}},send:async(_,m)=>{if(m.type==="stop")order.push("stop queued");await phone.receive("desktop",m)},update:()=>{}});
+ await desktop.view("phone");await phone.accept();await desktop.stop();
+ assert.deepEqual(order,["stop queued","sender stopped","upload closed"]);
+ assert.equal(phoneState.status,"idle");
+});
+
+test("native receiver still closes its upload if stop notification fails", async () => {
+ let closed=false;
+ const receiver=new ScreenController({id:()=>id,makePeer:()=>{throw Error("No WebRTC")},capture:async()=>{throw Error("No capture")},nativeReceiver:{isNativePeer:()=>true,prepare:async()=>({url:"https://desktop/screen-upload/token",fingerprint:"pin",viewUrl:"https://localhost/private"}),stop:async()=>{closed=true}},send:async(_,m)=>{if(m.type==="stop")throw Error("peer unreachable")},update:()=>{}});
+ await receiver.view("phone");await assert.rejects(receiver.stop(),/peer unreachable/);assert.equal(closed,true);
+});

@@ -171,29 +171,35 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 			},
 		});
 		media.current = controller;
+		const applyEvents = async (s: Snapshot) => {
+			if (s.events.length && s.events.at(-1)!.seq < last) last = 0;
+			for (const event of s.events.filter((e) => e.seq > last)) {
+				last = event.seq;
+				if (event.kind === "signal")
+					await controller.receive(
+						event.data.peerId as string,
+						event.data.message as unknown as Signal,
+					);
+				if(event.kind === "unpaired") { void controller.peerRevoked(String(event.data.peerId)); if(event.data.remote!==false)setError("The other device removed this pairing."); }
+                    if(event.kind === "pairRejected") setError("The other device declined pairing.");
+                    if (event.kind === "transferError")
+					setError(String(event.data.error));
+			}
+		};
 		const refresh = async () => {
 			if (fetching) return;
 			fetching = true;
 			try {
-				const capture = JSON.parse(await Native.screenStatusAsync());
-				await controller.nativeStatus(capture);
 				const s: Snapshot = await command({ action: "snapshot" });
 				if (!live) return;
 				snapshotRef.current=s;setSnapshot(s);
 				setRunning(true);
-				if (s.events.length && s.events.at(-1)!.seq < last) last = 0;
-				for (const event of s.events.filter((e) => e.seq > last)) {
-					last = event.seq;
-					if (event.kind === "signal")
-						await controller.receive(
-							event.data.peerId as string,
-							event.data.message as unknown as Signal,
-						);
-					if(event.kind === "unpaired") { void controller.peerRevoked(String(event.data.peerId)); if(event.data.remote!==false)setError("The other device removed this pairing."); }
-                    if(event.kind === "pairRejected") setError("The other device declined pairing.");
-                    if (event.kind === "transferError")
-						setError(String(event.data.error));
-				}
+                await applyEvents(s);
+                const capture = JSON.parse(await Native.screenStatusAsync());
+                // A stop signal can arrive between the first snapshot and a socket error.
+                // Re-read queued control events before treating the closed stream as failure.
+                if (capture.error) await applyEvents(await command({ action: "snapshot" }));
+                await controller.nativeStatus(capture);
 				const files = JSON.parse(await Native.takeSharedFilesAsync());
 				if (files.length) {setShared((v) => [...v, ...files]);setComposerVisible(true);}
 			} catch {

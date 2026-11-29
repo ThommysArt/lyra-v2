@@ -446,12 +446,16 @@ export class ScreenController {
 		s.pc?.close();
 		s.stream?.getTracks().forEach((t) => t.stop());
 		try {
-			if (s.native) {
-				if (s.mode === "send") await this.options.nativeSender?.stop(s.id);
-				else await this.options.nativeReceiver?.stop(s.id);
+			if (s.native && s.mode === "receive") {
+				// Queue the stop signal before closing the sender's upload socket.
+				try {
+					if (notify && type) await this.options.send(s.peerId, { sessionId: s.id, type });
+				} finally { await this.options.nativeReceiver?.stop(s.id); }
+			} else {
+				// Local capture must stop immediately even if the peer is unreachable.
+				if (s.native) await this.options.nativeSender?.stop(s.id);
+				if (notify && type) await this.options.send(s.peerId, { sessionId: s.id, type });
 			}
-			if (notify && type)
-				await this.options.send(s.peerId, { sessionId: s.id, type });
 		} finally {
 			if (!this.session) this.update("idle");
 		}
