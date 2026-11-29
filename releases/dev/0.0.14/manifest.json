@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "channel": "dev",
+  "version": "0.0.14",
+  "androidVersionCode": 15,
+  "label": "dev0.0.14",
+  "createdAt": "2026-11-29T17:51:44.226Z",
+  "artifacts": [
+    {
+      "name": "Lyra-dev0.0.14-android-universal.apk",
+      "platform": "android",
+      "architecture": "universal",
+      "bytes": 176343757,
+      "sha256": "c16e05146d81ce40bdee68763795736d0259151af1b2885f50627bc537ddcf02",
+      "sourceRevision": "3425ee18cbb10911606622a6f8e4eee01bc84334",
+      "workingTree": "clean",
+      "packagedAt": "2026-11-29T18:27:33.005Z",
+      "verification": {
+        "status": "passed",
+        "checks": [
+          "APK signature and standalone bundle verified",
+          "64 native libraries passed 16 KB ELF and ZIP alignment checks",
+          "Installed on Pixel 6 with install -r and verified dev0.0.14 versionCode 15, existing app UID, and first-install record",
+          "A temporary instance of the same Android engine listed and downloaded a checksum-verified file over Tailscale"
+        ]
+      },
+      "buildMethod": "Standard standalone Android build with ARM64 and x86-64 Rust engines and the bundled Expo app"
+    },
+    {
+      "name": "Lyra-dev0.0.14-linux-x64.AppImage",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 141817928,
+      "sha256": "5e374c0765573a0a4ffeef34b58f3e18ed5ebd7612a0101233a848f17ae98caf",
+      "sourceRevision": "3425ee18cbb10911606622a6f8e4eee01bc84334",
+      "workingTree": "clean",
+      "packagedAt": "2026-11-29T17:51:50.163Z",
+      "verification": {
+        "status": "passed",
+        "checks": [
+          "Installed SHA-256 matches the staged AppImage",
+          "Verified dev0.0.14 in the installed app, then restarted hidden",
+          "Desktop identity and all three pairings preserved",
+          "Packaged Settings flow granted and revoked an isolated share"
+        ]
+      },
+      "buildMethod": "Standard Linux desktop build and install with the current Rust engine and Electron bundle"
+    },
+    {
+      "name": "Lyra-dev0.0.14-linux-x64.deb",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 139537284,
+      "sha256": "9bd2769774d0dae649df850406238efe5ac979a6d8ecca0e548dadd153e23b7c",
+      "sourceRevision": "3425ee18cbb10911606622a6f8e4eee01bc84334",
+      "workingTree": "clean",
+      "packagedAt": "2026-11-29T17:51:47.860Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.14-linux-x64.tar.gz",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 143102859,
+      "sha256": "d8df05fb415aa3ef880899570f9187fdc727d0a31b9d2ad34b01abdc58f34d1c",
+      "sourceRevision": "3425ee18cbb10911606622a6f8e4eee01bc84334",
+      "workingTree": "clean",
+      "packagedAt": "2026-11-29T17:51:49.023Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    }
+  ]
+}
