@@ -65,6 +65,10 @@ pub async fn serve(e: Arc<Engine>, listener: TcpListener) -> Result<()> {
     let tls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(config));
     let app = Router::new()
         .route("/rpc", post(rpc))
+        .route(
+            "/files/read",
+            post(crate::files::read).layer(DefaultBodyLimit::max(256 * 1024)),
+        )
         .route("/media/{token}", get(crate::playback::resource))
         .route("/screen-upload/{token}", post(crate::screen::upload))
         .route("/screen-view/{token}", get(crate::screen::view))
@@ -97,12 +101,12 @@ async fn rpc(
     reply(
         async {
             e.check_source(&digest(&s.key), source.ip())?;
-            dispatch(&e, s).await
+            dispatch(&e, s, source.ip()).await
         }
         .await,
     )
 }
-async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
+async fn dispatch(e: &Arc<Engine>, s: Signed, source: IpAddr) -> Result<Value> {
     let unpaired = matches!(
         s.action.as_str(),
         "pairRequest" | "pairStatus" | "pairCommit" | "pairReject" | "pairApproved" | "unpair"
@@ -294,7 +298,11 @@ async fn dispatch(e: &Arc<Engine>, s: Signed) -> Result<Value> {
                 json!({"protocol":1,"capabilities":{"playback":1,"nativeFeedback":1},"device":e.current_device()}),
             )
         }
-        "offer" => e.receive_offer(&id, s.body).await,
+        "filesList" => e.shared_files(&id, source, &s.body).await,
+        "offer" => {
+            e.receive_offer(&id, s.body, e.source_channel(&id, source))
+                .await
+        }
         "status" => {
             let transfer_id = s.body["id"].as_str().context("Missing transfer ID")?;
             let j = e.journal.lock().unwrap();
@@ -393,6 +401,7 @@ async fn chunk(
             if s.body["id"] != id || s.body["offset"] != offset || s.body["hash"] != hash {
                 bail!("Chunk authentication mismatch");
             }
+            e.record_transfer_channel(&id, &peer, "receive", e.source_channel(&peer, source.ip()));
             let mut result = e.receive_chunk(&peer, &id, offset, &body).await?;
             result["rxReadMs"] = json!(read_ms);
             result["rxHashMs"] = json!(hash_ms);

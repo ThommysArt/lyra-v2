@@ -432,6 +432,7 @@ const allowed = new Set([
 	"peerCapabilities",
 	"setAutoAccept",
 	"setPeerNetwork",
+	"setFileAccess",
 	"setScreenApproval",
 	"checkPeerConnection",
 	"resolveScreenTarget",

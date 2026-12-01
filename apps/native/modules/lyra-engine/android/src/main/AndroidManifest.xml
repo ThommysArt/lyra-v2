@@ -13,6 +13,9 @@
  <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
  <uses-feature android:name="android.hardware.usb.accessory" android:required="false"/>
  <application android:networkSecurityConfig="@xml/lyra_network_security">
+ <provider android:name="expo.modules.lyraengine.LyraClipboardProvider" android:authorities="${applicationId}.fileClipboard" android:exported="false" android:grantUriPermissions="true">
+  <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/lyra_clipboard_paths"/>
+ </provider>
  <receiver android:name="expo.modules.lyraengine.AccessoryPermission" android:exported="false"/>
  <activity android:name="expo.modules.lyraengine.LyraAccessoryActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"><intent-filter><action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"/></intent-filter><meta-data android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" android:resource="@xml/lyra_accessory_filter"/></activity>
  <service android:name="expo.modules.lyraengine.LyraRouteService" android:exported="true"><intent-filter><action android:name="android.media.MediaRouteProviderService"/></intent-filter></service>

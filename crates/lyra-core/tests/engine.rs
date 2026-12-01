@@ -538,12 +538,15 @@ async fn duplicate_chunk_is_idempotent_and_text_kind_is_preserved() {
     let db = tempfile::tempdir().unwrap();
     let a = engine(&da, "A", &security::random_key()).await;
     let b = engine(&db, "B", &security::random_key()).await;
+    a.command(json!({"action":"pair","invite":b.invite()}))
+        .await
+        .unwrap();
     let bytes = b"Some shared text";
     let id = uuid::Uuid::new_v4().to_string();
     b.command(json!({"action":"setAutoAccept","enabled":true}))
         .await
         .unwrap();
-    b.receive_offer(&a.device.id,json!({"id":id,"name":"Text.txt","kind":"text","size":bytes.len(),"hash":security::digest(bytes)})).await.unwrap();
+    a.rpc(&b.device,"offer",json!({"id":id,"name":"Text.txt","kind":"text","size":bytes.len(),"hash":security::digest(bytes)})).await.unwrap();
     let first = b.receive_chunk(&a.device.id, &id, 0, bytes).await.unwrap();
     let duplicate = b.receive_chunk(&a.device.id, &id, 0, bytes).await.unwrap();
     assert_eq!(first["offset"], duplicate["offset"]);
@@ -1017,4 +1020,129 @@ async fn playback_stress_revocation_interrupts_an_existing_media_response() {
     assert_eq!(client.get(url).send().await.unwrap().status(), 403);
     a.stop();
     b.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_files_browse_by_default_and_enforce_path_and_peer_access() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let dc = tempfile::tempdir().unwrap();
+    let phone = engine(&da, "Phone", &security::random_key()).await;
+    let desktop_key = security::random_key();
+    let desktop = engine(&db, "Desktop", &desktop_key).await;
+    let other = engine(&dc, "Other", &security::random_key()).await;
+    for client in [&phone, &other] {
+        client.command(json!({"action":"pair","invite":desktop.invite()}))
+            .await
+            .unwrap();
+    }
+    let list = |device: &Engine| json!({
+        "action":"listRemoteFiles","peerId":device.device.id,"path":[],"channel":"wifi"
+    });
+    assert!(phone.command(list(&desktop)).await.is_ok());
+    let root = db.path().join("Shared");
+    let nested = root.join("Images");
+    std::fs::create_dir_all(&nested).unwrap();
+    let image = vec![123; 200 * 1024];
+    std::fs::write(nested.join("photo.png"), &image).unwrap();
+    let private = db.path().join("outside.txt");
+    std::fs::write(&private, "private").unwrap();
+    std::fs::write(root.join(".hidden"), "hidden").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&private, root.join("outside.txt")).unwrap();
+    for index in 0..100 {
+        std::fs::write(root.join(format!("file-{index:03}")), "test").unwrap();
+    }
+    std::fs::create_dir(db.path().join("etc")).unwrap();
+    std::fs::write(db.path().join("etc/private.txt"), b"protected").unwrap();
+    let top = phone.command(list(&desktop)).await.unwrap();
+    let names = top["entries"].as_array().unwrap();
+    assert!(names.iter().any(|entry| entry["name"] == "Shared"));
+    assert!(!names.iter().any(|entry| entry["name"] == "etc"));
+    let grant = top["grant"].clone();
+    assert!(other.command(list(&desktop)).await.is_ok());
+    let mut folder = list(&desktop);
+    folder["path"] = json!(["Shared"]);
+    folder["grant"] = grant.clone();
+    let page = phone.command(folder.clone()).await.unwrap();
+    assert_eq!(page["channel"], "wifi");
+    assert_eq!(page["entries"].as_array().unwrap().len(), 100);
+    assert_eq!(page["entries"][0]["name"], "Images");
+    let mut next = folder;
+    next["after"] = page["next"].clone();
+    next["grant"] = grant.clone();
+    let last = phone.command(next).await.unwrap();
+    assert_eq!(last["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(last["entries"][0]["name"], "file-099");
+    assert!(last["next"].is_null());
+
+    let download = da.path().join("photo.png");
+    let mut fetch = json!({
+        "action":"fetchRemoteFile","peerId":desktop.device.id,"path":["Shared","Images","photo.png"],
+        "grant":grant,"destination":download,"channel":"wifi","image":true,
+    });
+    assert_eq!(phone.command(fetch.clone()).await.unwrap()["channel"], "wifi");
+    assert_eq!(std::fs::read(&download).unwrap(), image);
+    std::fs::remove_file(&download).unwrap();
+
+    let client = security::client(&desktop.device.fingerprint).unwrap();
+    for invalid in [json!(["..","outside.txt"]), json!(["Shared","outside.txt"]), json!(["Shared",".hidden"]), json!(["etc","private.txt"])] {
+        let signed = Signed::for_peer(&phone.signing, &desktop.device.id, "filesRead",
+            json!({"path":invalid,"grant":grant,"max":u64::MAX}));
+        let response = client.post(format!("{}/files/read", desktop.device.address))
+            .json(&signed).send().await.unwrap();
+        assert!(!response.status().is_success());
+    }
+    fetch["channel"] = json!("usb");
+    assert!(phone.command(fetch.clone()).await.is_err());
+    fetch["channel"] = json!("tailscale");
+    assert!(phone.command(fetch.clone()).await.unwrap_err().to_string().contains("Enable Tailscale"));
+
+    if let Ok(ip) = std::env::var("LYRA_TEST_TAILSCALE_IPV4") {
+        let port = reqwest::Url::parse(&desktop.device.address).unwrap().port().unwrap();
+        desktop.command(json!({
+            "action":"setPeerNetwork","peerId":phone.device.id,"allowTailscale":true,"endpoints":[]
+        })).await.unwrap();
+        phone.command(json!({
+            "action":"setPeerNetwork","peerId":desktop.device.id,"allowTailscale":true,
+            "endpoints":[format!("https://{ip}:{port}")]
+        })).await.unwrap();
+        let mut over_overlay = list(&desktop);
+        over_overlay["channel"] = json!("tailscale");
+        assert_eq!(phone.command(over_overlay.clone()).await.unwrap()["channel"], "tailscale");
+        assert_eq!(phone.command(fetch.clone()).await.unwrap()["channel"], "tailscale");
+        assert_eq!(std::fs::read(&download).unwrap(), image);
+        std::fs::remove_file(&download).unwrap();
+        desktop.command(json!({
+            "action":"setPeerNetwork","peerId":phone.device.id,"allowTailscale":false,"endpoints":[]
+        })).await.unwrap();
+        assert!(phone.command(over_overlay).await.unwrap_err().to_string().contains("Tailscale is disabled"));
+    }
+
+    desktop.stop();
+    let restarted = engine(&db, "Desktop", &desktop_key).await;
+    phone.command(json!({
+        "action":"setPeerAddress","peerId":desktop.device.id,"address":restarted.device.address
+    })).await.unwrap();
+    assert_eq!(phone.command(list(&restarted)).await.unwrap()["grant"], grant);
+    restarted.command(json!({
+        "action":"setFileAccess","peerId":phone.device.id,"enabled":false
+    })).await.unwrap();
+    assert!(phone.command(list(&restarted)).await.is_err());
+    other.command(json!({
+        "action":"setPeerAddress","peerId":desktop.device.id,"address":restarted.device.address
+    })).await.unwrap();
+    let mut other_request = list(&restarted);
+    other_request["grant"] = grant.clone();
+    assert!(other.command(other_request).await.is_err());
+    fetch["channel"] = json!("wifi");
+    assert!(phone.command(fetch).await.is_err());
+    assert!(!download.exists());
+    restarted.command(json!({
+        "action":"setFileAccess","peerId":phone.device.id,"enabled":true
+    })).await.unwrap();
+    assert!(phone.command(list(&restarted)).await.is_ok());
+    phone.stop();
+    restarted.stop();
+    other.stop();
 }

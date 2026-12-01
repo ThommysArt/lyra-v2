@@ -21,6 +21,8 @@ export default requireNativeModule("LyraEngine") as {
  stageTextAsync(text:string):Promise<string>;
  listAppsAsync():Promise<string>;
  exportAppAsync(id:string):Promise<string>;
+ listRemoteFilesAsync(request: string): Promise<string>;
+ fetchRemoteFileAsync(request: string, copyImage: boolean): Promise<import("@lyra-v2/protocol").TransferChannel>;
  readTextAsync(id:string):Promise<string>;
 	stopAsync(): Promise<void>;
 	commandAsync(command: string): Promise<string>;

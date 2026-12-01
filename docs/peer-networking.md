@@ -1,10 +1,22 @@
 # Peer networking
 
+## Browse a computer from Android
+
+1. In Lyra on Android, open **Files** and select a paired computer. The browser opens at the filesystem root. On Windows it opens at the root of the drive where Lyra stores its app data.
+2. **Automatic** tries an active Lyra USB connection, then Wi-Fi / LAN, then Tailscale if enabled. Choose **Tailscale** to use it directly.
+3. Choose a file to download to **Downloads / lyra**. Supported images up to 25 MB also have **Copy image**.
+
+Browsing uses the desktop user's file permissions. It skips common operating-system directories, hidden items, symbolic links, and special files. To revoke access for a device, turn off **Allow read-only file browsing** under **Settings → Paired devices** on the computer.
+
+For remote access, enable **Allow Tailscale** for the pairing on both devices. Keep Tailscale connected on the phone and the computer, and leave Lyra running on the computer. If Lyra has yet to learn the computer's Tailscale endpoint, copy it from the computer's Lyra Settings into the phone's alternate endpoints.
+
+## Route policy
+
 Each paired device defaults to **Local only**. Settings on desktop and Android can enable **Local first, Tailscale fallback** independently for that peer. Enable it on both devices. The policy and manually entered endpoints persist in the engine journal; identity, pairing sessions, signatures and TLS certificate pins stay intact.
 
 Settings lists the device's current IPv4 endpoints. Copy an endpoint to the other device's paired-device settings when discovery is unavailable. Enter complete HTTPS IP addresses with the engine port, separated by commas. Saving an address does not replace trust or pair a new device. Initial pairing still needs a reachable local endpoint and the existing pairing link/QR or approval flow. Overlay-only initial pairing is not supported by this change.
 
-The engine advertises interface endpoints in pairing links and authenticated pings. It learns alternatives from trusted pings and mDNS and checks TLS certificate possession before using an endpoint. It tries the explicit local endpoint for up to 300 ms, then probes local alternatives concurrently for up to 1.2 seconds, then permitted Tailscale IPv4 alternatives for up to 1.2 seconds. All probes disable proxies and redirects. An SSID match never establishes reachability. There is no subnet scan, public relay, automatic Tailscale login or access-rule change.
+The engine advertises interface endpoints in pairing links and authenticated pings. It learns alternatives from trusted pings and mDNS and checks TLS certificate possession before using an endpoint. It tries the explicit local endpoint for up to 300 ms, then probes local alternatives concurrently for up to 4 seconds, then permitted Tailscale IPv4 alternatives for up to 4 seconds. Automatic transfers can reuse a verified Tailscale endpoint for up to 30 seconds before testing local routes again. All probes disable proxies and redirects. An SSID match never establishes reachability. There is no subnet scan, public relay, automatic Tailscale login or access-rule change.
 
 Control, pairing reconnection, transfer chunks and resume use this route selection. A stalled transfer retains its normal durable resume behavior. Android's native H.264 upload resolves the receiver through the engine and keeps the paired certificate pin and per-session upload token. Both incoming control and chunks reject Tailscale sources unless allowed for that peer; native uploads enforce the same policy. Changing the policy closes the active screen session through Settings.
 

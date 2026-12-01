@@ -59,6 +59,8 @@ pub struct Transfer {
     pub bytes_per_second: f64,
     #[serde(default)]
     pub metrics: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<crate::routing::Channel>,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,7 +78,10 @@ pub struct Journal {
     pub auto_accept: bool,
     #[serde(default)]
     pub peer_networks: BTreeMap<String, PeerNetwork>,
+    #[serde(default)]
+    pub files_disabled: std::collections::BTreeSet<String>,
 }
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Event {
     pub seq: u64,

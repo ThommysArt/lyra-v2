@@ -15,6 +15,7 @@ import {
 	bytes,
 	orderedTransfers,
 	transferSpeed,
+	transferChannels,
 	type Snapshot,
 	type Command,
 	type Device,
@@ -491,7 +492,7 @@ function App() {
 									<p>
 										{t.direction === "send" ? "Sent" : "Received"} ·{" "}
 										{bytes(t.offset)} / {bytes(t.size)}
-										{transferSpeed(t) ? ` · ${transferSpeed(t)}` : ""} ·{" "}
+										{t.channel && ` · ${transferChannels[t.channel]}`}{transferSpeed(t) ? ` · ${transferSpeed(t)}` : ""} ·{" "}
 										{t.state === "finalizing" ? "Saving to Downloads" : t.state}
 									</p>
 									{!["complete", "cancelled"].includes(t.state) && (
@@ -575,7 +576,7 @@ function App() {
 						<h2 className="section-label">Paired devices</h2><p className="settings-note">Your endpoints: {[snapshot?.device.address, ...(snapshot?.device.endpoints ?? [])].filter((a, i, all) => a && all.indexOf(a) === i).join(", ")}</p>
 						{peers.map((p) => (
 							<div className="setting-row" key={p.device.id}>
-								<div style={{flex: 1}}><span>{p.device.name}</span><label className="setting-row"><span>Automatically approve screen sharing</span><Switch aria-label={`Automatically approve screen sharing for ${p.device.name}`} checked={p.autoApproveScreen===true} onCheckedChange={enabled=>run(()=>command({action:"setScreenApproval",peerId:p.device.id,enabled}))}/></label><PeerNetworkSettings peer={p} save={(value) => run(async () => { await media.current?.peerRevoked(p.device.id); await command(value); })} /></div>
+								<div style={{flex: 1}}><span>{p.device.name}</span><label className="setting-row"><span>Automatically approve screen sharing</span><Switch aria-label={`Automatically approve screen sharing for ${p.device.name}`} checked={p.autoApproveScreen===true} onCheckedChange={enabled=>run(()=>command({action:"setScreenApproval",peerId:p.device.id,enabled}))}/></label><FileShareSettings peer={p} change={(enabled) => run(() => command({action:"setFileAccess",peerId:p.device.id,enabled}))} /><PeerNetworkSettings peer={p} save={(value) => run(async () => { await media.current?.peerRevoked(p.device.id); await command(value); })} /></div>
 								<UiButton
 									className="danger-text"
 									onClick={() => {
@@ -610,4 +611,12 @@ function PeerNetworkSettings({peer, save}: {peer: Snapshot["peers"][number]; sav
   <div style={{display: "flex", gap: 6}}><Input aria-label={`Alternate endpoints for ${peer.device.name}`} placeholder="https://100.x.x.x:port" value={address} onChange={e => setAddress(e.target.value)} /><UiButton variant="outline" onClick={() => update(peer.network?.allowTailscale ?? false)}>Save addresses</UiButton></div>
   <p className="settings-note">Use HTTPS IP addresses from the other device's Settings, separated by commas. Enable Tailscale on both paired devices. Screen video also needs a working media route.</p>
  </div>;
+}
+
+function FileShareSettings({ peer, change }: { peer: Snapshot["peers"][number]; change: (enabled: boolean) => void }) {
+ if (!peer.confirmed) return null;
+ return <label className="setting-row">
+  <span>Allow read-only file browsing</span>
+  <Switch aria-label={`Allow file browsing for ${peer.device.name}`} checked={peer.filesAccess ?? true} onCheckedChange={change} />
+ </label>;
 }
