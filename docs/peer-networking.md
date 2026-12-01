@@ -2,9 +2,11 @@
 
 ## Browse a computer from Android
 
-1. In Lyra on the computer, open **Settings → Paired devices**, find the phone, and choose **Share folder**. The phone can browse and download files under that folder. **Stop sharing** revokes access.
-2. On the phone, open **Files**, choose a connection and select the computer. **Automatic** tries an active Lyra USB connection, then Wi-Fi / LAN, then Tailscale if enabled. Choose **Tailscale** to use it directly.
-3. Tap a file to download it to **Downloads / lyra**. Supported images up to 25 MB also have **Copy image**, which puts the image on the Android clipboard for apps that support image paste.
+1. In Lyra on Android, open **Files** and select a paired computer. The browser opens at the filesystem root. On Windows it opens at the root of the drive where Lyra stores its app data.
+2. **Automatic** tries an active Lyra USB connection, then Wi-Fi / LAN, then Tailscale if enabled. Choose **Tailscale** to use it directly.
+3. Choose a file to download to **Downloads / lyra**. Supported images up to 25 MB also have **Copy image**.
+
+Browsing uses the desktop user's file permissions. It skips common operating-system directories, hidden items, symbolic links, and special files. To revoke access for a device, turn off **Allow read-only file browsing** under **Settings → Paired devices** on the computer.
 
 For remote access, enable **Allow Tailscale** for the pairing on both devices. Keep Tailscale connected on the phone and the computer, and leave Lyra running on the computer. If Lyra has yet to learn the computer's Tailscale endpoint, copy it from the computer's Lyra Settings into the phone's alternate endpoints.
 

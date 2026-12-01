@@ -1023,7 +1023,7 @@ async fn playback_stress_revocation_interrupts_an_existing_media_response() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_files_require_a_current_folder_grant_and_stay_inside_it() {
+async fn remote_files_browse_by_default_and_enforce_path_and_peer_access() {
     let da = tempfile::tempdir().unwrap();
     let db = tempfile::tempdir().unwrap();
     let dc = tempfile::tempdir().unwrap();
@@ -1039,7 +1039,7 @@ async fn remote_files_require_a_current_folder_grant_and_stay_inside_it() {
     let list = |device: &Engine| json!({
         "action":"listRemoteFiles","peerId":device.device.id,"path":[],"channel":"wifi"
     });
-    assert!(phone.command(list(&desktop)).await.is_err());
+    assert!(phone.command(list(&desktop)).await.is_ok());
     let root = db.path().join("Shared");
     let nested = root.join("Images");
     std::fs::create_dir_all(&nested).unwrap();
@@ -1053,17 +1053,22 @@ async fn remote_files_require_a_current_folder_grant_and_stay_inside_it() {
     for index in 0..100 {
         std::fs::write(root.join(format!("file-{index:03}")), "test").unwrap();
     }
-    desktop.command(json!({
-        "action":"setFileShare","peerId":phone.device.id,"path":root,
-    })).await.unwrap();
-
-    assert!(other.command(list(&desktop)).await.is_err());
-    let page = phone.command(list(&desktop)).await.unwrap();
+    std::fs::create_dir(db.path().join("etc")).unwrap();
+    std::fs::write(db.path().join("etc/private.txt"), b"protected").unwrap();
+    let top = phone.command(list(&desktop)).await.unwrap();
+    let names = top["entries"].as_array().unwrap();
+    assert!(names.iter().any(|entry| entry["name"] == "Shared"));
+    assert!(!names.iter().any(|entry| entry["name"] == "etc"));
+    let grant = top["grant"].clone();
+    assert!(other.command(list(&desktop)).await.is_ok());
+    let mut folder = list(&desktop);
+    folder["path"] = json!(["Shared"]);
+    folder["grant"] = grant.clone();
+    let page = phone.command(folder.clone()).await.unwrap();
     assert_eq!(page["channel"], "wifi");
     assert_eq!(page["entries"].as_array().unwrap().len(), 100);
     assert_eq!(page["entries"][0]["name"], "Images");
-    let grant = page["grant"].clone();
-    let mut next = list(&desktop);
+    let mut next = folder;
     next["after"] = page["next"].clone();
     next["grant"] = grant.clone();
     let last = phone.command(next).await.unwrap();
@@ -1073,7 +1078,7 @@ async fn remote_files_require_a_current_folder_grant_and_stay_inside_it() {
 
     let download = da.path().join("photo.png");
     let mut fetch = json!({
-        "action":"fetchRemoteFile","peerId":desktop.device.id,"path":["Images","photo.png"],
+        "action":"fetchRemoteFile","peerId":desktop.device.id,"path":["Shared","Images","photo.png"],
         "grant":grant,"destination":download,"channel":"wifi","image":true,
     });
     assert_eq!(phone.command(fetch.clone()).await.unwrap()["channel"], "wifi");
@@ -1081,7 +1086,7 @@ async fn remote_files_require_a_current_folder_grant_and_stay_inside_it() {
     std::fs::remove_file(&download).unwrap();
 
     let client = security::client(&desktop.device.fingerprint).unwrap();
-    for invalid in [json!(["..","outside.txt"]), json!(["outside.txt"]), json!([".hidden"])] {
+    for invalid in [json!(["..","outside.txt"]), json!(["Shared","outside.txt"]), json!(["Shared",".hidden"]), json!(["etc","private.txt"])] {
         let signed = Signed::for_peer(&phone.signing, &desktop.device.id, "filesRead",
             json!({"path":invalid,"grant":grant,"max":u64::MAX}));
         let response = client.post(format!("{}/files/read", desktop.device.address))
@@ -1121,12 +1126,22 @@ async fn remote_files_require_a_current_folder_grant_and_stay_inside_it() {
     })).await.unwrap();
     assert_eq!(phone.command(list(&restarted)).await.unwrap()["grant"], grant);
     restarted.command(json!({
-        "action":"setFileShare","peerId":phone.device.id,"path":null
+        "action":"setFileAccess","peerId":phone.device.id,"enabled":false
     })).await.unwrap();
     assert!(phone.command(list(&restarted)).await.is_err());
+    other.command(json!({
+        "action":"setPeerAddress","peerId":desktop.device.id,"address":restarted.device.address
+    })).await.unwrap();
+    let mut other_request = list(&restarted);
+    other_request["grant"] = grant.clone();
+    assert!(other.command(other_request).await.is_err());
     fetch["channel"] = json!("wifi");
     assert!(phone.command(fetch).await.is_err());
     assert!(!download.exists());
+    restarted.command(json!({
+        "action":"setFileAccess","peerId":phone.device.id,"enabled":true
+    })).await.unwrap();
+    assert!(phone.command(list(&restarted)).await.is_ok());
     phone.stop();
     restarted.stop();
     other.stop();

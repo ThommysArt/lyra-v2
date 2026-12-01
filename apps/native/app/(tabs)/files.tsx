@@ -73,7 +73,12 @@ export default function Files() {
 			await work(current);
 		} catch (failure) {
 			if (current())
-				setError(failure instanceof Error ? failure.message : String(failure));
+				setError(
+					(failure instanceof Error ? failure.message : String(failure)).replace(
+						/^.*?\bCaused by: java\.lang\.(?:IllegalStateException|IllegalArgumentException):\s*/s,
+						"",
+					),
+				);
 		} finally {
 			if (current()) setPending("");
 		}
@@ -163,8 +168,8 @@ export default function Files() {
 					<Symbol name="folder" size={32} />
 					<Text style={s.body}>
 						{peers.length
-							? "Choose a computer to browse its shared folder."
-							: "Pair a computer in Devices, then share a folder in its Lyra Settings."}
+							? "Choose a computer to browse its files."
+							: "Pair a computer in Devices to browse its files."}
 					</Text>
 					{peers.length > 0 && (
 						<Button
@@ -285,7 +290,7 @@ export default function Files() {
 							)}
 							{error && path.length > 0 && (
 								<Button
-									title="Open shared folder"
+									title="Open computer"
 									disabled={disabled}
 									onPress={() => browse(target, [])}
 								/>

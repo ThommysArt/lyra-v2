@@ -287,7 +287,7 @@ impl Engine {
                 v
             })
             .collect();
-        json!({"protocol":1,"playback":self.playback_snapshot(),"capabilities":{"playback":1},"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"autoApproveScreen":p.auto_approve_screen,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"sharedFolder":journal.file_shares.get(&p.device.id).map(|s| &s.path),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"usbPeers": self.temporary_routes.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
+        json!({"protocol":1,"playback":self.playback_snapshot(),"capabilities":{"playback":1},"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"autoApproveScreen":p.auto_approve_screen,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"filesAccess":!journal.files_disabled.contains(&p.device.id),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"usbPeers": self.temporary_routes.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
             "autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
     }
     pub fn current_device(&self) -> Device {
@@ -319,7 +319,7 @@ impl Engine {
         let mut j = self.journal.lock().unwrap();
         let existed = j.peers.remove(id).is_some();
         j.peer_sessions.remove(id);
-        j.file_shares.remove(id);
+        j.files_disabled.remove(id);
 
         j.pairings.retain(|_, p| p.device.id != id);
         for t in j
@@ -547,7 +547,7 @@ impl Engine {
     }
     pub async fn command(self: &Arc<Self>, cmd: Value) -> Result<Value> {
         match cmd["action"].as_str().context("Missing command action")? {
-            "setFileShare" => self.set_file_share(&cmd),
+            "setFileAccess" => self.set_file_access(&cmd),
             "listRemoteFiles" => self.list_remote_files(&cmd).await,
             "fetchRemoteFile" => self.fetch_remote_file(&cmd).await,
             "playbackStart" => self.playback_start(&cmd).await,

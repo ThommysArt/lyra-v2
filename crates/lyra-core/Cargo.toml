@@ -35,6 +35,7 @@ zeroize = "1"
 futures-util = "0.3"
 ring = "0.17"
 cap-std = "4.0.3"
+cap-fs-ext = "4.0.3"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

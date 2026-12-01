@@ -79,14 +79,9 @@ pub struct Journal {
     #[serde(default)]
     pub peer_networks: BTreeMap<String, PeerNetwork>,
     #[serde(default)]
-    pub file_shares: BTreeMap<String, FileShare>,
+    pub files_disabled: std::collections::BTreeSet<String>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct FileShare {
-    pub path: String,
-    pub grant: String,
-}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Event {
     pub seq: u64,
