@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "channel": "dev",
+  "version": "0.0.15",
+  "androidVersionCode": 16,
+  "label": "dev0.0.15",
+  "createdAt": "2026-12-01T00:37:06.396Z",
+  "artifacts": [
+    {
+      "name": "Lyra-dev0.0.15-android-universal.apk",
+      "platform": "android",
+      "architecture": "universal",
+      "bytes": 176344013,
+      "sha256": "483b2824963222b2da7d9d4949d3fbde9458de3c0d9fc6d71e35d94891484fa7",
+      "sourceRevision": "8099cc4590c7d1d38c3360d6db111d51b51a1ff5",
+      "workingTree": "modified",
+      "packagedAt": "2026-12-01T00:40:18.355Z",
+      "verification": {
+        "status": "passed",
+        "checks": [
+          "Standalone APK signed and 64 native libraries passed 16 KB alignment checks",
+          "Pixel 6 upgraded in place to dev0.0.15, version code 16, preserving its app UID and installation record",
+          "Files opened the existing paired laptop at the filesystem root and browsed home over USB"
+        ]
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.15-linux-x64.AppImage",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 141813637,
+      "sha256": "c7fec506eef4f5ca07591e9eca19ac6286c8d1738776cb850f679ee2f5c8d6ce",
+      "sourceRevision": "8099cc4590c7d1d38c3360d6db111d51b51a1ff5",
+      "workingTree": "clean",
+      "packagedAt": "2026-12-01T00:37:14.933Z",
+      "verification": {
+        "status": "passed",
+        "checks": [
+          "Installed dev0.0.15 and restarted hidden with all three pairings preserved",
+          "Packaged Settings switch revoked and restored file access",
+          "Release engine opened the Linux filesystem root and downloaded a temporary home-directory file"
+        ]
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.15-linux-x64.deb",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 139534514,
+      "sha256": "7af277b16e2bb93ccfa94a5f7a42f6a3ba09a10aee7f5862786b2660b3ce27bf",
+      "sourceRevision": "8099cc4590c7d1d38c3360d6db111d51b51a1ff5",
+      "workingTree": "clean",
+      "packagedAt": "2026-12-01T00:37:10.148Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.15-linux-x64.tar.gz",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 143102407,
+      "sha256": "10170b75cc81dce0811627176a10455686c2d04cb4d3a631823e4cb8105b3a1a",
+      "sourceRevision": "8099cc4590c7d1d38c3360d6db111d51b51a1ff5",
+      "workingTree": "clean",
+      "packagedAt": "2026-12-01T00:37:11.869Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    }
+  ]
+}
