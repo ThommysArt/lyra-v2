@@ -1,6 +1,5 @@
 import { ScreenConnection } from "./components/ScreenConnection";
-import { PlaybackPanel, PlaybackViewer } from "./components/Playback";
-import {AirPlayViewer} from "./components/AirPlayViewer";
+import { PlaybackPanel } from "./components/Playback";
 import {AirPlay, type AirPlayRequest} from "./components/AirPlay";
 import {Button as ShadcnButton} from "./components/ui/button";
 import {Select,SelectTrigger,SelectValue,SelectContent,SelectItem} from "./components/ui/select";
@@ -9,14 +8,14 @@ import {Textarea} from "./components/ui/textarea";
 import {Input} from "./components/ui/input";
 import {Switch} from "./components/ui/switch";
 import {Progress} from "./components/ui/progress";
-import React, { useEffect, useRef, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
 	bytes,
-	orderedTransfers,
 	transferSpeed,
 	transferChannels,
 	type Snapshot,
+	type TransferHistory,
 	type Command,
 	type Device,
 } from "@lyra-v2/protocol";
@@ -29,9 +28,11 @@ import {
 } from "@lyra-v2/protocol/screen";
 import { Chrome } from "./components/Chrome";
 import { PairDeviceDialog } from "./components/PairDeviceDialog";
-import { Viewer } from "./components/Viewer";
 import logo from "../../../assets/brand/lyra.svg";
 import "./style.css";
+const PlaybackViewer = lazy(() => import("./components/PlaybackViewer"));
+const AirPlayViewer = lazy(() => import("./components/AirPlayViewer").then(({ AirPlayViewer }) => ({ default: AirPlayViewer })));
+const Viewer = lazy(() => import("./components/Viewer").then(({ Viewer }) => ({ default: Viewer })));
 type SelectedContent={path:string;name:string;size:number;kind:string};
 declare global {
 	interface Window {
@@ -52,6 +53,7 @@ declare global {
 			reveal: (id: string) => Promise<void>;
 			settings: (value?: unknown) => Promise<{ startAtLogin: boolean }>;
 			takeSharedFiles: () => Promise<string[]>;
+			onSharedFiles: (callback: () => void) => () => void;
 			chromeInfo: () => Promise<{
 				side: string;
 				platform: string;
@@ -112,6 +114,46 @@ function App() {
  const addItems=(items:SelectedContent[])=>{setFiles(prev=>[...new Set([...prev,...items.map(f=>f.path)])]);setFileInfo(prev=>({...prev,...Object.fromEntries(items.map(f=>[f.path,f]))}));};
 	const [screen, setScreen] = useState<ScreenState>({ status: "idle" });
 	const [tab, setTab] = useState("devices");
+	const [history, setHistory] = useState<TransferHistory>();
+	const [historyLimit, setHistoryLimit] = useState(40);
+	const historyCursor = useRef<Pick<TransferHistory, "instance" | "revision"> & { limit: number }>(undefined);
+	const loadMoreHistory = useRef<HTMLButtonElement>(null);
+	const transfers = history?.transfers ?? [];
+	useEffect(() => {
+		if (tab !== "transfers") return;
+		let live = true;
+		let timer: ReturnType<typeof setTimeout>;
+		const refresh = async () => {
+			try {
+				const cursor = historyCursor.current;
+				const next: TransferHistory | null = await window.lyra.command({
+					action: "transferHistory", limit: historyLimit,
+					instance: cursor?.instance,
+					revision: cursor?.limit === historyLimit ? cursor.revision : undefined,
+				});
+				if (live && next) {
+					historyCursor.current = { instance: next.instance, revision: next.revision, limit: historyLimit };
+					setHistory(next);
+				}
+			} catch (e) {
+				if (live) setError(String(e));
+			} finally {
+				if (live) timer = setTimeout(refresh, 500);
+			}
+		};
+		void refresh();
+		return () => { live = false; clearTimeout(timer); };
+	}, [tab, historyLimit]);
+	const hasMoreHistory = history !== undefined && transfers.length < history.total;
+	useEffect(() => {
+		const button = loadMoreHistory.current;
+		if (!button || tab !== "transfers") return;
+		const observer = new IntersectionObserver(([entry]) => {
+			if (entry.isIntersecting) setHistoryLimit((limit) => Math.max(limit, transfers.length + 40));
+		});
+		observer.observe(button);
+		return () => observer.disconnect();
+	}, [hasMoreHistory, tab, transfers.length]);
 	const [pairing, setPairing] = useState(false);
 	const [login, setLogin] = useState(false);
 	const [releaseLabel, setReleaseLabel] = useState("");
@@ -167,16 +209,26 @@ function App() {
 		media.current = controller;
 		let live = true,
 			fetching = false,
-			last = 0;
+			last = 0,
+			instance = "",
+			previous = "";
 		const refresh = async () => {
 			if (fetching) return;
 			fetching = true;
 			try {
-				const s: Snapshot = await command({ action: "snapshot" });
+				const { instance: current, events, ...fields }: Omit<Snapshot, "transfers"> & { instance: string } =
+					await command({ action: "dashboard", instance, afterEvent: last });
 				if (!live) return;
-				snapshotRef.current=s;setSnapshot(s);
-				if (s.events.length && s.events.at(-1)!.seq < last) last = 0;
-				for (const event of s.events.filter((e) => e.seq > last)) {
+				if (current !== instance) last = 0;
+				instance = current;
+				const key = JSON.stringify(fields);
+				if (key !== previous) {
+					previous = key;
+					const s = { ...fields, transfers: [], events: [] };
+					snapshotRef.current = s;
+					setSnapshot(s);
+				}
+				for (const event of events) {
 					last = event.seq;
 					if(event.kind === "screenFeedback") await controller.feedback(event.data as NonNullable<Signal["feedback"]>);
                     if (event.kind === "signal")
@@ -189,23 +241,32 @@ function App() {
                     if (event.kind === "transferError")
 						setError(String(event.data.error));
 				}
-				const shared = await window.lyra.takeSharedFiles();
-				if (shared.length) {
-					setFiles((v) => [...v, ...shared]);
-					setTab("devices");
-				}
 			} catch (e) {
 				if (live) setError(String(e));
 			} finally {
 				fetching = false;
 			}
 		};
+		const takeSharedFiles = async () => {
+			try {
+				const shared = await window.lyra.takeSharedFiles();
+				if (live && shared.length) {
+					setFiles((files) => [...new Set([...files, ...shared])]);
+					setTab("devices");
+				}
+			} catch (e) {
+				if (live) setError(String(e));
+			}
+		};
+		const stopWatchingFiles = window.lyra.onSharedFiles(takeSharedFiles);
+		void takeSharedFiles();
 		void window.lyra.settings().then((s) => setLogin(s.startAtLogin));
 		void refresh();
 		const timer = setInterval(refresh, 500);
 		return () => {
 			live = false;
 			clearInterval(timer);
+			stopWatchingFiles();
 			void controller.stop();
 			viewer.current?.close();
 		};
@@ -478,13 +539,13 @@ function App() {
       <PlaybackPanel snapshot={snapshot} selected={selected} run={run}/>
       <>{screenSetup && snapshot && <ScreenConnection snapshot={snapshot} peerId={screenSetup.peerId} mode={screenSetup.mode} close={() => setScreenSetup(null)} run={run} start={connection => screenSetup.mode === "view" ? media.current!.view(screenSetup.peerId, connection) : media.current!.share(screenSetup.peerId, connection)}/>}</>
       <AirPlay />
-						{!snapshot?.transfers.length && (
+						{history && !transfers.length && (
 							<div className="empty">
 								<Icon name="transfers" />
 								<h2>No transfers yet</h2>
 							</div>
 						)}
-						{orderedTransfers(snapshot?.transfers ?? []).map((t) => (
+						{transfers.map((t) => (
 							<article className="transfer-row" key={t.id}>
 								<Icon name="file" />
 								<div className="transfer-detail">
@@ -540,6 +601,14 @@ function App() {
 								</div>
 							</article>
 						))}
+						{hasMoreHistory && (
+							<UiButton
+								ref={loadMoreHistory}
+								onClick={() => setHistoryLimit((limit) => Math.max(limit, transfers.length + 40))}
+							>
+								Load more
+							</UiButton>
+						)}
 					</div>
 				)}
 				{tab === "settings" && (
@@ -600,7 +669,9 @@ function App() {
 }
 document.documentElement.dataset.viewer=String(new URLSearchParams(location.search).has("viewer"));
 createRoot(document.getElementById("root")!).render(
-	new URLSearchParams(location.search).has("playback") ? <PlaybackViewer/> : new URLSearchParams(location.search).has("airplay") ? <AirPlayViewer/> : new URLSearchParams(location.search).has("viewer") ? <Viewer /> : <App />,
+	<Suspense fallback={null}>
+		{new URLSearchParams(location.search).has("playback") ? <PlaybackViewer /> : new URLSearchParams(location.search).has("airplay") ? <AirPlayViewer /> : new URLSearchParams(location.search).has("viewer") ? <Viewer /> : <App />}
+	</Suspense>,
 );
 
 function PeerNetworkSettings({peer, save}: {peer: Snapshot["peers"][number]; save: (value: Command) => void}) {

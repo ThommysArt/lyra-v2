@@ -232,6 +232,12 @@ impl Engine {
                 if !browse_name(&name, names.is_empty()) || after.as_ref().is_some_and(|after| name <= *after) {
                     continue;
                 }
+                // Once the page is full, a later name cannot change this page or its cursor.
+                if entries.len() > PAGE_SIZE
+                    && entries.last_key_value().is_some_and(|(last, _)| &name >= last)
+                {
+                    continue;
+                }
                 let Ok(meta) = dir.symlink_metadata(&name) else { continue };
                 if meta.is_dir() || meta.is_file() {
                     entries.insert(name.clone(), Entry { name, directory: meta.is_dir(), size: meta.len() });
@@ -334,11 +340,12 @@ impl Engine {
         if length > max {
             bail!("Images larger than 25 MB can be downloaded");
         }
-        let mut output = tokio::fs::OpenOptions::new()
+        let output = tokio::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(destination)
             .await?;
+        let mut output = tokio::io::BufWriter::with_capacity(256 * 1024, output);
         let result = async {
             let mut total = 0u64;
             let mut stream = response.bytes_stream();
@@ -356,7 +363,8 @@ impl Engine {
             if total != length {
                 bail!("The file download was interrupted");
             }
-            output.sync_all().await?;
+            output.flush().await?;
+            output.get_ref().sync_all().await?;
             Ok(json!({"name":name,"channel":channel}))
         }
         .await;
@@ -443,7 +451,7 @@ async fn read_file(engine: Arc<Engine>, source: IpAddr, request: Signed) -> Resu
                 if engine.file_grant(&peer, source)? != grant {
                     bail!("File sharing was revoked");
                 }
-                let mut buffer = vec![0; 64 * 1024];
+                let mut buffer = vec![0; 256 * 1024];
                 let n = file.read(&mut buffer).await?;
                 if n == 0 {
                     bail!("The file changed during download");

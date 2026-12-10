@@ -234,17 +234,19 @@ if (report.restarted) {
 	);
 	const env = { ...process.env };
 	delete env.ELECTRON_RUN_AS_NODE;
-	const child = spawn(
-		wrapper,
-		process.env.LYRA_QA_ISOLATED_DISPLAY
-			? ["--ozone-platform=x11", "--mute-audio"]
-			: [],
-		{
-			detached: true,
-			stdio: ["ignore", log, log],
-			env,
-		},
-	);
+	if (env.LYRA_QA_DESKTOP_ENV) {
+		for (const [name, value] of JSON.parse(env.LYRA_QA_DESKTOP_ENV)) {
+			if (value === null) delete env[name];
+			else env[name] = value;
+		}
+		delete env.LYRA_QA_DESKTOP_ENV;
+		delete env.LYRA_QA_ISOLATED_DISPLAY;
+	}
+	const child = spawn(wrapper, ["--hidden"], {
+		detached: true,
+		stdio: ["ignore", log, log],
+		env,
+	});
 	await new Promise((resolve, reject) => {
 		child.once("spawn", resolve);
 		child.once("error", reject);

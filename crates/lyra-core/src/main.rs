@@ -1,8 +1,16 @@
 use lyra_core::{model::Config, Engine};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    let workers = std::thread::available_parallelism().map_or(1, |count| count.get().min(4));
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .enable_all()
+        .build()?
+        .block_on(run())
+}
+
+async fn run() -> anyhow::Result<()> {
     let stdin = io::stdin();
     let mut lines = stdin.lock().lines();
     let init: Value = serde_json::from_str(
@@ -18,7 +26,12 @@ async fn main() -> anyhow::Result<()> {
             .ok_or_else(|| anyhow::anyhow!("Missing identity protection key"))?,
     )
     .await?;
-    println!("{}", json!({"ready":true,"snapshot":engine.snapshot()}));
+    let snapshot = if init["deviceOnly"].as_bool() == Some(true) {
+        json!({"device":engine.current_device()})
+    } else {
+        engine.snapshot()
+    };
+    println!("{}", json!({"ready":true,"snapshot":snapshot}));
     io::stdout().flush()?;
     for line in lines {
         let request: Value = match serde_json::from_str(&line?) {

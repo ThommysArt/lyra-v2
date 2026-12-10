@@ -32,9 +32,13 @@ pub struct Engine {
     pub config: Config,
     pub device: Device,
     pub address: Mutex<String>,
+    endpoint_cache: Mutex<Option<(std::time::Instant, Vec<String>)>>,
     pub signing: SigningKey,
     pub secrets: Secrets,
     pub journal: Mutex<Journal>,
+    instance: String,
+    journal_revision: AtomicU64,
+    transfer_changed: tokio::sync::Notify,
     pub nearby: Mutex<BTreeMap<String, Device>>,
     pub online: Mutex<BTreeMap<String, u64>>,
     pub events: Mutex<VecDeque<Event>>,
@@ -88,9 +92,12 @@ impl Engine {
         let journal_path = root.join("journal.json");
         // A durable replacement left by a crash wins over the old journal.
         let recovery = root.join("journal.new");
-        let mut journal = if recovery.exists() {
+        let recovering = recovery.exists();
+        let existing = journal_path.exists();
+        let mut journal_changed = recovering || !existing;
+        let mut journal = if recovering {
             serde_json::from_slice::<Journal>(&fs::read(&recovery)?)?
-        } else if journal_path.exists() {
+        } else if existing {
             serde_json::from_slice::<Journal>(&fs::read(&journal_path)?)?
         } else {
             Journal::default()
@@ -116,8 +123,13 @@ impl Engine {
         }
         for t in journal.transfers.values_mut() {
             if t.direction == "send" && !matches!(t.state.as_str(), "complete" | "cancelled") {
-                t.state = "paused".into();
-                t.error = Some("Transfer interrupted. Resume when the device is available.".into());
+                const INTERRUPTED: &str =
+                    "Transfer interrupted. Resume when the device is available.";
+                if t.state != "paused" || t.error.as_deref() != Some(INTERRUPTED) {
+                    t.state = "paused".into();
+                    t.error = Some(INTERRUPTED.into());
+                    journal_changed = true;
+                }
             }
         }
         let media_listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
@@ -132,11 +144,15 @@ impl Engine {
             qr_token: uuid::Uuid::new_v4().to_string(),
             progress: Mutex::new(BTreeMap::new()),
             address: Mutex::new(device.address.clone()),
+            endpoint_cache: Mutex::new(None),
             config,
             device,
             signing,
             secrets,
             journal: Mutex::new(journal),
+            instance: uuid::Uuid::new_v4().to_string(),
+            journal_revision: AtomicU64::new(0),
+            transfer_changed: tokio::sync::Notify::new(),
             nearby: Mutex::new(BTreeMap::new()),
             online: Mutex::new(BTreeMap::new()),
             events: Mutex::new(VecDeque::new()),
@@ -157,7 +173,9 @@ impl Engine {
             receiving: Mutex::new(BTreeMap::new()),
             discovery: Mutex::new(None),
         });
-        engine.save()?;
+        if journal_changed {
+            engine.save()?;
+        }
         wire::serve(engine.clone(), listener).await?;
         wire::serve_local_media(engine.clone(), media_listener).await?;
         if !engine.config.disable_discovery {
@@ -232,11 +250,14 @@ impl Engine {
         storage::atomic_write(
             &PathBuf::from(&self.config.root).join("journal.json"),
             &serde_json::to_vec(&*j)?,
-        )
+        )?;
+        self.journal_revision.fetch_add(1, Ordering::Relaxed);
+        self.transfer_changed.notify_waiters();
+        Ok(())
     }
     pub fn event(&self, kind: &str, data: Value) {
-        let seq = self.sequence.fetch_add(1, Ordering::SeqCst) + 1;
         let mut events = self.events.lock().unwrap();
+        let seq = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
         if events.len() >= 100 {
             events.pop_front();
         }
@@ -246,49 +267,163 @@ impl Engine {
             data,
         });
     }
+
+    fn track_progress(&self, id: &str, offset: u64, sent: u64) {
+        let mut progress = self.progress.lock().unwrap();
+        let chunk = progress
+            .entry(id.into())
+            .or_default()
+            .entry(offset)
+            .or_default();
+        *chunk = (*chunk).max(sent);
+    }
     pub fn snapshot(&self) -> Value {
-        let journal = self.journal.lock().unwrap();
-        let online = self.online.lock().unwrap();
+        self.dashboard(&Value::Null)
+    }
+
+    fn events_since(&self, request: &Value) -> Vec<Event> {
+        let after = if request["instance"].as_str() == Some(self.instance.as_str()) {
+            request["afterEvent"].as_u64().unwrap_or(0)
+        } else {
+            0
+        };
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| event.seq > after)
+            .cloned()
+            .collect()
+    }
+
+    fn transfer_views<'a>(&self, transfers: impl IntoIterator<Item = &'a Transfer>) -> Vec<Value> {
         let mut rates = self.transfer_rates.lock().unwrap();
-        let transfers: Vec<_> = journal
-            .transfers
-            .values()
+        let mut progress = self.progress.lock().unwrap();
+        transfers
+            .into_iter()
             .map(|t| {
+                let mut view = serde_json::to_value(t).unwrap();
+                if !matches!(t.state.as_str(), "sending" | "receiving") {
+                    rates.remove(&t.id);
+                    return view;
+                }
                 let sample =
                     rates
                         .entry(t.id.clone())
                         .or_insert((t.offset, std::time::Instant::now(), 0.0));
                 let elapsed = sample.1.elapsed().as_secs_f64();
                 if elapsed >= 0.2 {
-                    let position = self
-                        .progress
-                        .lock()
-                        .unwrap()
+                    let position = progress
                         .get_mut(&t.id)
                         .map(|chunks| transfer::progress_position(chunks, t.offset, t.size))
                         .unwrap_or(t.offset)
                         .max(t.offset);
                     let current = position.saturating_sub(sample.0) as f64 / elapsed;
+                    let weight = (-elapsed / 3.0).exp();
                     sample.2 = if sample.2 == 0.0 {
                         current
                     } else {
-                        sample.2 * (-elapsed / 3.0).exp() + current * (1.0 - (-elapsed / 3.0).exp())
+                        sample.2 * weight + current * (1.0 - weight)
                     };
                     sample.0 = position;
                     sample.1 = std::time::Instant::now();
                 }
-                let mut v = serde_json::to_value(t).unwrap();
-                v["bytesPerSecond"] =
-                    json!(if matches!(t.state.as_str(), "sending" | "receiving") {
-                        sample.2
-                    } else {
-                        t.bytes_per_second
-                    });
-                v
+                view["bytesPerSecond"] = json!(sample.2);
+                view
             })
-            .collect();
-        json!({"protocol":1,"playback":self.playback_snapshot(),"capabilities":{"playback":1},"device":self.current_device(),"invite":self.invite(),"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"autoApproveScreen":p.auto_approve_screen,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"filesAccess":!journal.files_disabled.contains(&p.device.id),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"transfers":transfers,"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"usbPeers": self.temporary_routes.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
-            "autoAccept":journal.auto_accept,"events":*self.events.lock().unwrap()})
+            .collect()
+    }
+
+    fn transfer_history(&self, request: &Value) -> Value {
+        let journal = self.journal.lock().unwrap();
+        let revision = self.journal_revision.load(Ordering::Relaxed);
+        let unchanged = request["instance"].as_str() == Some(self.instance.as_str())
+            && request["revision"].as_u64() == Some(revision)
+            && !journal
+                .transfers
+                .values()
+                .any(|t| matches!(t.state.as_str(), "sending" | "receiving"));
+        if unchanged {
+            return Value::Null;
+        }
+        let total = journal.transfers.len();
+        let limit = request["limit"]
+            .as_u64()
+            .unwrap_or(total as u64)
+            .min(total as u64) as usize;
+        let mut transfers: Vec<_> = journal.transfers.values().collect();
+        let rank = |t: &Transfer| match (t.direction.as_str(), t.state.as_str()) {
+            ("receive", "offered") => 0,
+            (_, "complete" | "cancelled") => 2,
+            _ => 1,
+        };
+        let compare = |a: &&Transfer, b: &&Transfer| {
+            rank(a)
+                .cmp(&rank(b))
+                .then_with(|| b.started_at.cmp(&a.started_at))
+                .then_with(|| b.id.cmp(&a.id))
+        };
+        if limit < total {
+            transfers.select_nth_unstable_by(limit, compare);
+            transfers.truncate(limit);
+        }
+        transfers.sort_unstable_by(compare);
+        json!({"instance":self.instance,"revision":revision,"total":total,"transfers":self.transfer_views(transfers)})
+    }
+
+    fn background_snapshot(&self, request: &Value) -> Value {
+        let journal = self.journal.lock().unwrap();
+        let revision = self.journal_revision.load(Ordering::Relaxed);
+        let mut result = json!({"instance":self.instance,"revision":revision,
+            "events":self.events_since(request),"playback":self.playback_snapshot()});
+        if self.config.platform == "android" {
+            let mut transfers: Vec<_> = journal
+                .transfers
+                .values()
+                .filter(|t| t.state == "finalizing")
+                .collect();
+            if let Some(ids) = request["watchTransfers"].as_array() {
+                transfers.extend(
+                    ids.iter()
+                        .filter_map(|id| journal.transfers.get(id.as_str()?))
+                        .filter(|t| {
+                            matches!(t.state.as_str(), "complete" | "cancelled" | "paused")
+                        }),
+                );
+            }
+            result["transfers"] = json!(transfers);
+        } else if request["revision"].as_u64() != Some(revision) {
+            let sources = PathBuf::from(&self.config.root).with_file_name("sources");
+            let mut finished = BTreeMap::new();
+            for t in journal.transfers.values() {
+                if let Some(source) = t.source.as_ref().filter(|source| {
+                    std::path::Path::new(source).parent() == Some(sources.as_path())
+                }) {
+                    *finished.entry(source).or_insert(true) &=
+                        matches!(t.state.as_str(), "complete" | "cancelled");
+                }
+            }
+            result["finishedSources"] = json!(finished
+                .into_iter()
+                .filter_map(|(source, done)| done.then_some(source))
+                .collect::<Vec<_>>());
+        }
+        result
+    }
+
+    fn dashboard(&self, request: &Value) -> Value {
+        let device = self.current_device();
+        let invite = self.invite_for(&device);
+        let journal = self.journal.lock().unwrap();
+        let online = self.online.lock().unwrap();
+        let mut view = json!({"protocol":1,"playback":self.playback_snapshot(),"capabilities":{"playback":1},"device":device,"invite":invite,"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"autoApproveScreen":p.auto_approve_screen,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"filesAccess":!journal.files_disabled.contains(&p.device.id),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"usbPeers": self.temporary_routes.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
+            "autoAccept":journal.auto_accept,"events":self.events_since(request)});
+        if request.is_null() {
+            view["transfers"] = json!(self.transfer_views(journal.transfers.values()));
+        } else {
+            view["instance"] = json!(self.instance);
+        }
+        view
     }
     pub fn current_device(&self) -> Device {
         let mut d = self.device.clone();
@@ -297,7 +432,10 @@ impl Engine {
         d
     }
     pub fn invite(&self) -> String {
-        let mut invite = serde_json::to_value(self.current_device()).unwrap();
+        self.invite_for(&self.current_device())
+    }
+    fn invite_for(&self, device: &Device) -> String {
+        let mut invite = serde_json::to_value(device).unwrap();
         invite["pairToken"] = json!(self.qr_token);
         format!(
             "lyra://pair/{}",
@@ -593,6 +731,16 @@ impl Engine {
                 Ok(json!({"ok":true}))
             }
             "snapshot" => Ok(self.snapshot()),
+            "dashboard" => Ok(self.dashboard(&cmd)),
+            "transferHistory" => Ok(self.transfer_history(&cmd)),
+            "backgroundSnapshot" => Ok(self.background_snapshot(&cmd)),
+            "playbackSnapshot" => Ok(json!(self.playback_snapshot())),
+            "transferDetails" => {
+                let journal = self.journal.lock().unwrap();
+                Ok(json!(journal
+                    .transfers
+                    .get(cmd["id"].as_str().unwrap_or(""))))
+            }
             "checkPeerConnection" => {
                 let device = self.peer(cmd["peerId"].as_str().context("Missing peer")?)?;
                 self.rpc(&device, "ping", json!({})).await?;

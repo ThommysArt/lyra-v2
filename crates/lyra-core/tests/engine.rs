@@ -1146,3 +1146,50 @@ async fn remote_files_browse_by_default_and_enforce_path_and_peer_access() {
     restarted.stop();
     other.stop();
 }
+
+#[tokio::test]
+async fn dashboard_and_history_keep_independent_cursors() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = security::random_key();
+    let local = engine(&dir, "Local", &key).await;
+    for (number, state, direction) in [
+        (1, "offered", "receive"),
+        (2, "paused", "send"),
+        (3, "complete", "receive"),
+    ] {
+        let id = uuid::Uuid::new_v4().to_string();
+        let transfer = serde_json::from_value(json!({
+            "id":id,"peerId":"fixture","name":format!("File {number}"),"size":1,
+            "hash":"","offset":0,"state":state,"direction":direction,"startedAt":number,
+            "bytesPerSecond":0,"metrics":{}
+        })).unwrap();
+        local.journal.lock().unwrap().transfers.insert(id, transfer);
+    }
+    local.save().unwrap();
+    local.event("first", json!({}));
+    let dashboard = local.command(json!({"action":"dashboard"})).await.unwrap();
+    assert!(dashboard.get("transfers").is_none());
+    assert_eq!(dashboard["events"][0]["kind"], "first");
+    let history = local.command(json!({"action":"transferHistory","limit":2})).await.unwrap();
+    assert_eq!(history["total"], 3);
+    assert_eq!(history["transfers"].as_array().unwrap().len(), 2);
+    assert_eq!(history["transfers"][0]["state"], "offered");
+    assert_eq!(history["transfers"][1]["state"], "paused");
+    assert!(local.command(json!({
+        "action":"transferHistory","limit":2,"instance":history["instance"],"revision":history["revision"]
+    })).await.unwrap().is_null());
+    local.event("second", json!({}));
+    let request = json!({
+        "action":"dashboard","instance":dashboard["instance"],"afterEvent":dashboard["events"][0]["seq"]
+    });
+    let dashboard_delta = local.command(request.clone()).await.unwrap();
+    assert_eq!(dashboard_delta["events"].as_array().unwrap().len(), 1);
+    assert_eq!(dashboard_delta["events"][0]["kind"], "second");
+    assert_eq!(local.snapshot()["transfers"].as_array().unwrap().len(), 3);
+    local.stop();
+    let restarted = engine(&dir, "Local", &key).await;
+    restarted.event("after restart", json!({}));
+    let dashboard = restarted.command(request).await.unwrap();
+    assert_eq!(dashboard["events"][0]["kind"], "after restart");
+    restarted.stop();
+}

@@ -19,4 +19,9 @@ contextBridge.exposeInMainWorld("lyra", {
 	reveal: (id) => ipcRenderer.invoke("lyra:reveal", id),
 	settings: (value) => ipcRenderer.invoke("lyra:settings", value),
 	takeSharedFiles: () => ipcRenderer.invoke("lyra:shared-files"),
+	onSharedFiles: (callback) => {
+		const listener = () => callback();
+		ipcRenderer.on("lyra:shared-files-ready", listener);
+		return () => ipcRenderer.removeListener("lyra:shared-files-ready", listener);
+	},
 });

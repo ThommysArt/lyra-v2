@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "channel": "dev",
+  "version": "0.0.16",
+  "androidVersionCode": 17,
+  "label": "dev0.0.16",
+  "createdAt": "2026-12-07T19:10:14.429Z",
+  "artifacts": [
+    {
+      "name": "Lyra-dev0.0.16-android-arm64.apk",
+      "platform": "android",
+      "architecture": "arm64",
+      "bytes": 123487404,
+      "sha256": "4eab2f7091c523fb768bb022b034cf2a50992c0b2c9ffa3c89824dea57b6c275",
+      "sourceRevision": "4c62c4c57ae10fe602daf07eb19bd18dddf0ec4a",
+      "workingTree": "modified",
+      "packagedAt": "2026-12-10T20:03:18.671Z",
+      "verification": {
+        "status": "passed",
+        "checks": [
+          "Standalone ARM64 APK for Pixel, app.lyra.share, dev0.0.16, version code 17",
+          "Signing certificate matches dev0.0.15",
+          "32 native libraries passed 16 KB alignment checks",
+          "Installed in place on Pixel 6 and verified version code 17, the original package UID and first install time, and the launcher activity"
+        ]
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.16-linux-x64.AppImage",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 141834307,
+      "sha256": "26f79367b63c81befb514fbde073b8295a7726eae247f90a57099313debc91e4",
+      "sourceRevision": "4c62c4c57ae10fe602daf07eb19bd18dddf0ec4a",
+      "workingTree": "modified",
+      "packagedAt": "2026-12-07T19:12:08.982Z",
+      "verification": {
+        "status": "passed",
+        "checks": [
+          "Installed Linux dev0.0.16 and restarted hidden with the identity and all 3 pairings preserved",
+          "Verified packaged Settings, USB binding and AirPlay helper on the isolated display",
+          "The running installed engine opened the regular listening port"
+        ]
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.16-linux-x64.deb",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 139546586,
+      "sha256": "06038eb1669f70046c522d41ebccd084fc829b02668edaad4d356a23f420f453",
+      "sourceRevision": "4c62c4c57ae10fe602daf07eb19bd18dddf0ec4a",
+      "workingTree": "modified",
+      "packagedAt": "2026-12-07T19:11:32.948Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    },
+    {
+      "name": "Lyra-dev0.0.16-linux-x64.tar.gz",
+      "platform": "linux",
+      "architecture": "x64",
+      "bytes": 143113785,
+      "sha256": "b76ff7cbef98a1ab6a1894a81321cdc192b6b9283a1618bb46ca22c1b6602a8d",
+      "sourceRevision": "4c62c4c57ae10fe602daf07eb19bd18dddf0ec4a",
+      "workingTree": "modified",
+      "packagedAt": "2026-12-07T19:11:44.800Z",
+      "verification": {
+        "status": "not-recorded"
+      }
+    }
+  ]
+}

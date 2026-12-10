@@ -33,16 +33,15 @@ pub extern "system" fn Java_expo_modules_lyraengine_NativeBridge_start(
 ) -> jstring {
     let result = (|| {
         let mut current = ENGINE.get_or_init(|| Mutex::new(None)).lock().unwrap();
-        if let Some(e) = current.as_ref() {
-            return Ok(e.snapshot());
+        if current.is_some() {
+            return Ok(json!({"ok":true}));
         }
         let config: String = env.get_string(&config)?.into();
         let key: String = env.get_string(&key)?.into();
         let config: Config = serde_json::from_str(&config)?;
         let e = runtime().block_on(Engine::start(config, &key))?;
-        let snapshot = e.snapshot();
         *current = Some(e);
-        Ok(snapshot)
+        Ok(json!({"ok":true}))
     })();
     output(&env, result)
 }

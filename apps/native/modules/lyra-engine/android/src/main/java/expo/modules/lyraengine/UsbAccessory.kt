@@ -34,7 +34,7 @@ object AccessoryBridge {
  @Synchronized fun start(context:Context,accessory:UsbAccessory){
   if(connection!=null)return
   val manager=context.getSystemService(UsbManager::class.java);check(manager.hasPermission(accessory)){"Allow Lyra USB accessory access"}
-  val port=android.net.Uri.parse(NativeBridge.call("snapshot").getJSONObject("device").getString("address")).port
+  val port=android.net.Uri.parse(NativeBridge.call("dashboard").getJSONObject("device").getString("address")).port
   val descriptor=manager.openAccessory(accessory)?:error("Cannot open USB accessory")
   failure="";val active=Connection(descriptor,port);connection=active;active.start()
  }
@@ -63,5 +63,5 @@ class AccessoryPermission:BroadcastReceiver(){override fun onReceive(context:Con
 class LyraAccessoryActivity:Activity(){override fun onCreate(state:Bundle?){super.onCreate(state)
  if(intent.action!=UsbManager.ACTION_USB_ACCESSORY_ATTACHED){finish();return}
  try{LyraService.start(this)}catch(_:Exception){}
- Thread({try{repeat(30){try{NativeBridge.call("snapshot");return@repeat}catch(_:Exception){Thread.sleep(100)}};AccessoryBridge.request(this)}catch(e:Exception){AccessoryBridge.failure=e.message?:"USB accessory failed"};runOnUiThread{finish()}},"LyraAccessoryStart").start()
+ Thread({try{for (attempt in 0 until 30) { try { NativeBridge.call("dashboard"); break } catch (_:Exception) { Thread.sleep(100) } };AccessoryBridge.request(this)}catch(e:Exception){AccessoryBridge.failure=e.message?:"USB accessory failed"};runOnUiThread{finish()}},"LyraAccessoryStart").start()
 }}

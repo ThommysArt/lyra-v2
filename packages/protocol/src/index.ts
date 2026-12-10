@@ -52,6 +52,12 @@ export interface EngineEvent {
 	kind: string;
 	data: Record<string, unknown>;
 }
+export interface TransferHistory {
+	instance: string;
+	revision: number;
+	total: number;
+	transfers: Transfer[];
+}
 export interface PlaybackSession {
  id: string; peerId: string; direction: "send" | "receive"; title: string;
  status: "incoming" | "offered" | "loading" | "playing" | "paused" | "buffering" | "ended" | "error" | "stopped";

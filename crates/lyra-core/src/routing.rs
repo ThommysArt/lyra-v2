@@ -70,11 +70,17 @@ impl Engine {
         }
     }
     pub fn local_endpoints(&self) -> Vec<String> {
+        let mut cache = self.endpoint_cache.lock().unwrap();
+        if let Some((checked, endpoints)) = cache.as_ref() {
+            if checked.elapsed() < Duration::from_secs(2) {
+                return endpoints.clone();
+            }
+        }
         let port = reqwest::Url::parse(&self.device.address)
             .ok()
             .and_then(|u| u.port())
             .unwrap_or(0);
-        if_addrs::get_if_addrs()
+        let endpoints: Vec<_> = if_addrs::get_if_addrs()
             .unwrap_or_default()
             .into_iter()
             .filter_map(|iface| {
@@ -88,7 +94,9 @@ impl Engine {
                 validate_address(&address).ok().map(|_| address)
             })
             .take(16)
-            .collect()
+            .collect();
+        *cache = Some((std::time::Instant::now(), endpoints.clone()));
+        endpoints
     }
     pub fn learn_device(&self, device: &Device) {
         let changed = {

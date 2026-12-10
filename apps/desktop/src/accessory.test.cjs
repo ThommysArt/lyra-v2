@@ -77,7 +77,7 @@ test("accessory reconnect drains stale close frames and preserves fragmented med
 		library: () => ({ getDeviceList: () => [device] }),
 		command: async (cmd) => {
 			commands.push(cmd);
-			if (cmd.action === "snapshot")
+			if (cmd.action === "dashboard")
 				return {
 					device: { address: `https://127.0.0.1:${server.address().port}` },
 					peers: [
@@ -196,7 +196,7 @@ test("accessory cancels a pending write before releasing the USB interface", asy
 	const bridge = createAccessory({
 		library: () => ({ getDeviceList: () => [device] }),
 		command: async (cmd) => {
-			if (cmd.action === "snapshot")
+			if (cmd.action === "dashboard")
 				return {
 					device: { address: "https://127.0.0.1:40002" },
 					peers: [
@@ -281,7 +281,7 @@ test("malformed accessory handshakes and control frames close without leaving a 
 			const bridge = createAccessory({
 				library: () => ({ getDeviceList: () => [device] }),
 				command: async (cmd) => {
-					if (cmd.action === "snapshot")
+					if (cmd.action === "dashboard")
 						return {
 							device: { address: "https://127.0.0.1:40000" },
 							peers: [
@@ -340,7 +340,7 @@ test("accessory detach during pin verification cannot publish a connected route"
 	const bridge = createAccessory({
 		library: () => ({ getDeviceList: () => [device] }),
 		command: async (cmd) => {
-			if (cmd.action === "snapshot")
+			if (cmd.action === "dashboard")
 				return {
 					device: { address: "https://127.0.0.1:40000" },
 					peers: [

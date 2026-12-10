@@ -8,6 +8,7 @@ import android.net.wifi.WifiManager
 import android.os.*
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -20,6 +21,7 @@ class LyraService:Service(){
  private var connectivity:ConnectivityManager?=null
  private var networkCallback:ConnectivityManager.NetworkCallback?=null
  private var lastEvent=0L
+ private var engineInstance=""
  private val playbackNotices=mutableSetOf<String>()
  companion object { @Volatile var running=false; @Volatile var failure:String?=null
   fun start(context:Context){val intent=Intent(context,LyraService::class.java);if(Build.VERSION.SDK_INT>=26)context.startForegroundService(intent)else context.startService(intent)}
@@ -51,7 +53,16 @@ class LyraService:Service(){
   return networks.flatMap{manager.getLinkProperties(it)?.linkAddresses?:emptyList()}.firstOrNull{it.address is java.net.Inet4Address&&!it.address.isLoopbackAddress}?.address?.hostAddress?:"127.0.0.1"
  }
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{if(intent?.action=="stop"){getSharedPreferences("lyra",0).edit().putBoolean("enabled",false).apply();stopSelf();return START_NOT_STICKY};return START_STICKY}
- private fun poll(open:PendingIntent){val snapshot=NativeBridge.call("snapshot");OpenSources.releaseFinished(this,snapshot);PlaybackSources.release(snapshot);val playback=snapshot.optJSONArray("playback");val incoming=mutableSetOf<String>();if(playback!=null)for(i in 0 until playback.length()){val session=playback.getJSONObject(i);if(session.optString("status")=="incoming"){val id=session.getString("id");incoming.add(id);if(playbackNotices.add(id)){getSystemService(NotificationManager::class.java).notify(id.hashCode(),Notification.Builder(this,"lyra-events").setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("Playback request").setContentText(session.optString("title","Open Lyra to review")).setContentIntent(open).setAutoCancel(true).build())}}};playbackNotices.retainAll(incoming);val transfers=snapshot.getJSONArray("transfers")
+ private fun poll(open:PendingIntent){
+  val published = getSharedPreferences("lyra-published",0).all.keys
+  val sources = getSharedPreferences("lyra-sources",0).all.keys
+  val watched = JSONArray(published + sources + OpenSources.descriptors.keys)
+  val snapshot = NativeBridge.call("backgroundSnapshot", "instance" to engineInstance,
+   "afterEvent" to lastEvent, "watchTransfers" to watched)
+  val instance = snapshot.getString("instance")
+  if (instance != engineInstance) lastEvent = 0
+  engineInstance = instance
+  OpenSources.releaseFinished(this,snapshot);PlaybackSources.release(snapshot);val playback=snapshot.optJSONArray("playback");val incoming=mutableSetOf<String>();if(playback!=null)for(i in 0 until playback.length()){val session=playback.getJSONObject(i);if(session.optString("status")=="incoming"){val id=session.getString("id");incoming.add(id);if(playbackNotices.add(id)){getSystemService(NotificationManager::class.java).notify(id.hashCode(),Notification.Builder(this,"lyra-events").setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("Playback request").setContentText(session.optString("title","Open Lyra to review")).setContentIntent(open).setAutoCancel(true).build())}}};playbackNotices.retainAll(incoming);val transfers=snapshot.getJSONArray("transfers")
   for(i in 0 until transfers.length()){val t=transfers.getJSONObject(i);if(t.optString("state")=="finalizing"){try{val uri=publish(t);NativeBridge.call("finalizeReceive","id" to t.getString("id"),"destination" to uri);clearPublished(t.getString("id"))}catch(e:Exception){NativeBridge.call("finalizeReceive","id" to t.getString("id"),"error" to (e.message?:"Cannot save to Downloads"))}}}
   // Finish cleanup if the process stopped after the engine saved its acknowledgement.
   for(i in 0 until transfers.length()){val t=transfers.getJSONObject(i);if(t.optString("state")=="complete"&&t.optString("direction")=="receive")clearPublished(t.getString("id"))}

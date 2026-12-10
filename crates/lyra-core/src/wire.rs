@@ -375,24 +375,22 @@ async fn chunk(
                 bail!("Chunk too large");
             }
             let mut body = Vec::with_capacity(length.unwrap_or(64 * 1024));
+            let mut last_sample = None;
             while let Some(bytes) = stream.next().await {
                 let bytes = bytes?;
                 if body.len() + bytes.len() > CHUNK {
                     bail!("Chunk too large");
                 }
                 body.extend_from_slice(&bytes);
-                e.receive_activity
-                    .lock()
-                    .unwrap()
-                    .insert(id.clone(), tokio::time::Instant::now());
-                let mut progress = e.progress.lock().unwrap();
-                let p = progress
-                    .entry(id.clone())
-                    .or_default()
-                    .entry(offset)
-                    .or_default();
-                *p = (*p).max(body.len() as u64);
+                let now = tokio::time::Instant::now();
+                if last_sample.is_none_or(|last| now - last >= std::time::Duration::from_millis(40))
+                {
+                    last_sample = Some(now);
+                    e.receive_activity.lock().unwrap().insert(id.clone(), now);
+                    e.track_progress(&id, offset, body.len() as u64);
+                }
             }
+            e.track_progress(&id, offset, body.len() as u64);
 
             let read_ms = read_started.elapsed().as_secs_f64() * 1000.0;
             let hash_started = std::time::Instant::now();
@@ -402,7 +400,9 @@ async fn chunk(
                 bail!("Chunk authentication mismatch");
             }
             e.record_transfer_channel(&id, &peer, "receive", e.source_channel(&peer, source.ip()));
-            let mut result = e.receive_chunk(&peer, &id, offset, &body).await?;
+            let mut result = e
+                .receive_owned_chunk(&peer, &id, offset, body.into())
+                .await?;
             result["rxReadMs"] = json!(read_ms);
             result["rxHashMs"] = json!(hash_ms);
             Ok(result)
