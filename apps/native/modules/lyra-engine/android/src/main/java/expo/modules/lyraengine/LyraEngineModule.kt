@@ -62,7 +62,7 @@ class LyraEngineModule:Module(){
   AsyncFunction("usbAccessoryAsync"){connect:Boolean->if(connect)AccessoryBridge.request(appContext.reactContext!!)else{AccessoryBridge.stop();AccessoryBridge.status()}}
   AsyncFunction("usbAccessoryStatusAsync"){AccessoryBridge.status()}
   AsyncFunction("playUriAsync"){peer:String,uri:String,name:String->PlaybackSources.play(appContext.reactContext!!,peer,uri,name)}
-  AsyncFunction("openPlaybackAsync"){id:String->val snapshot=NativeBridge.call("snapshot");val sessions=snapshot.getJSONArray("playback");var approved=false;for(i in 0 until sessions.length()){val s=sessions.getJSONObject(i);if(s.optString("id")==id&&s.optString("direction")=="receive"&&s.optString("status") !in listOf("incoming","stopped"))approved=true};check(approved){"Approve playback first"};val context=appContext.reactContext!!;context.startActivity(Intent(context,LyraPlaybackActivity::class.java).putExtra("sessionId",id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));Unit}
+  AsyncFunction("openPlaybackAsync"){id:String->val snapshot=NativeBridge.call("dashboard");val sessions=snapshot.getJSONArray("playback");var approved=false;for(i in 0 until sessions.length()){val s=sessions.getJSONObject(i);if(s.optString("id")==id&&s.optString("direction")=="receive"&&s.optString("status") !in listOf("incoming","stopped"))approved=true};check(approved){"Approve playback first"};val context=appContext.reactContext!!;context.startActivity(Intent(context,LyraPlaybackActivity::class.java).putExtra("sessionId",id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));Unit}
   AsyncFunction("airplayAsync"){value:String,promise:Promise->AirPlaySender.command(appContext.reactContext!!,appContext.currentActivity,value,promise)}
   AsyncFunction("pickContentAsync"){kind:String,promise:Promise->Selection.pick(appContext.reactContext!!,appContext.currentActivity,kind,promise)}
   AsyncFunction("pasteContentAsync"){Selection.paste(appContext.reactContext!!)}
@@ -110,6 +110,6 @@ class LyraEngineModule:Module(){
   }
   AsyncFunction("sendUriAsync"){peerId:String,uri:String,name:String,kind:String->JSONObject().put("result",OpenSources.send(appContext.reactContext!!,peerId,uri,name,kind=kind)).toString()}
   AsyncFunction("takeSharedFilesAsync"){val context=appContext.reactContext!!;val prefs=context.getSharedPreferences("lyra-shares",0);val files=prefs.getString("pending","[]")?:"[]";prefs.edit().remove("pending").apply();files}
-  AsyncFunction("exportAsync"){id:String->val snapshot=NativeBridge.call("snapshot");val transfers=snapshot.getJSONArray("transfers");var destination:String?=null;for(i in 0 until transfers.length()){val t=transfers.getJSONObject(i);if(t.getString("id")==id&&t.getString("state")=="complete")destination=t.optString("destination")};destination?:throw IllegalStateException("File is not ready")}
+  AsyncFunction("exportAsync"){id:String->val transfer=NativeBridge.call("transferDetails","id" to id);check(transfer.optString("state")=="complete"){"File is not ready"};transfer.getString("destination")}
  }
 }

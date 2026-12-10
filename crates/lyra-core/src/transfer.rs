@@ -6,13 +6,13 @@ use crate::{
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{
-    io::Read,
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
 use tokio::{
     fs::{self, File, OpenOptions},
-    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
+    io::{AsyncReadExt, AsyncSeekExt},
 };
 
 // Parallel requests may arrive out of order. A later request's byte offset is
@@ -56,7 +56,6 @@ fn hash_file(path: &Path) -> Result<(u64, String)> {
     hash_reader(std::fs::File::open(path)?)
 }
 fn hash_reader(mut f: std::fs::File) -> Result<(u64, String)> {
-    use std::io::{Seek, SeekFrom};
     f.seek(SeekFrom::Start(0))?;
     let mut h = ring::digest::Context::new(&ring::digest::SHA256);
     let mut b = vec![0; 1024 * 1024];
@@ -213,8 +212,6 @@ impl Engine {
         if offset > size {
             bail!("Invalid resume offset");
         }
-        let mut file = File::from_std(source);
-        file.seek(std::io::SeekFrom::Start(offset)).await?;
         let client = self
             .clients
             .lock()
@@ -245,16 +242,22 @@ impl Engine {
         let (prepared, mut chunks) = tokio::sync::mpsc::channel::<Result<(Vec<u8>, String)>>(1);
         let reader_engine = self.clone();
         let reader_id = id.clone();
-        tokio::spawn(async move {
+        let reader_runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let mut file = source;
+            if let Err(error) = file.seek(SeekFrom::Start(starting_offset)) {
+                let _ = prepared.blocking_send(Err(error.into()));
+                return;
+            }
             let mut position = starting_offset;
             while position < size {
-                let Ok(permit) = prepared.reserve().await else {
+                let Ok(permit) = reader_runtime.block_on(prepared.reserve()) else {
                     return;
                 };
                 let want = chunk_size.min((size - position) as usize);
                 let mut buffer = vec![0; want];
                 let read_started = std::time::Instant::now();
-                if let Err(error) = file.read_exact(&mut buffer).await {
+                if let Err(error) = file.read_exact(&mut buffer) {
                     permit.send(Err(error.into()));
                     return;
                 }
@@ -314,36 +317,32 @@ impl Engine {
                         let stream_progress = progress.clone();
                         let progress_engine = engine.clone();
                         let progress_id = upload_id.clone();
-                        let base = upload_offset;
-                        let body = futures_util::stream::unfold(
-                            (payload.clone(), base),
-                            move |(mut remaining, position)| {
-                                let engine = progress_engine.clone();
-                                let id = progress_id.clone();
-                                let counter = stream_progress.clone();
-                                async move {
-                                    if remaining.is_empty() {
-                                        return None;
-                                    }
-                                    let bytes = remaining.split_to(remaining.len().min(64 * 1024));
-                                    let next = position + bytes.len() as u64;
-                                    counter.fetch_add(
-                                        bytes.len() as u64,
-                                        std::sync::atomic::Ordering::Relaxed,
-                                    );
-                                    {
-                                        let mut progress = engine.progress.lock().unwrap();
-                                        let p = progress
-                                            .entry(id)
-                                            .or_default()
-                                            .entry(base)
-                                            .or_default();
-                                        *p = (*p).max(next - base);
-                                    }
-                                    Some((Ok::<_, std::io::Error>(bytes), (remaining, next)))
-                                }
-                            },
-                        );
+                        let mut remaining = payload.clone();
+                        let mut last_sample = None;
+                        let body = futures_util::stream::poll_fn(move |_| {
+                            if remaining.is_empty() {
+                                return std::task::Poll::Ready(None);
+                            }
+                            let bytes = remaining.split_to(remaining.len().min(64 * 1024));
+                            stream_progress.fetch_add(
+                                bytes.len() as u64,
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
+                            let now = std::time::Instant::now();
+                            if remaining.is_empty()
+                                || last_sample.is_none_or(|last| {
+                                    now - last >= std::time::Duration::from_millis(40)
+                                })
+                            {
+                                last_sample = Some(now);
+                                progress_engine.track_progress(
+                                    &progress_id,
+                                    upload_offset,
+                                    (want - remaining.len()) as u64,
+                                );
+                            }
+                            std::task::Poll::Ready(Some(Ok::<_, std::io::Error>(bytes)))
+                        });
                         let auth = Signed::for_peer(
                             &engine.signing,
                             &upload_peer.id,
@@ -620,13 +619,26 @@ impl Engine {
         offset: u64,
         bytes: &[u8],
     ) -> Result<Value> {
+        self.receive_owned_chunk(peer, id, offset, axum::body::Bytes::copy_from_slice(bytes))
+            .await
+    }
+
+    pub(crate) async fn receive_owned_chunk(
+        &self,
+        peer: &str,
+        id: &str,
+        offset: u64,
+        bytes: axum::body::Bytes,
+    ) -> Result<Value> {
         if bytes.is_empty() || bytes.len() > CHUNK {
             bail!("Invalid chunk size");
         }
         // The next authenticated body can arrive while the previous body is being
         // written. Commit only contiguous offsets and never acknowledge before sync.
         let waiting_started = tokio::time::Instant::now();
+        let mut shutdown = self.shutdown.subscribe();
         loop {
+            let changed = self.transfer_changed.notified();
             let ready = {
                 let j = self.journal.lock().unwrap();
                 let t = j.transfers.get(id).context("Unknown transfer")?;
@@ -645,10 +657,14 @@ impl Engine {
             if activity.elapsed() >= std::time::Duration::from_secs(30) {
                 bail!("Waiting for the preceding chunk stalled");
             }
-            if *self.shutdown.borrow() {
+            if *shutdown.borrow() {
                 bail!("Background availability was stopped");
             }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            tokio::select! {
+                _ = changed => {},
+                _ = tokio::time::sleep_until(activity + std::time::Duration::from_secs(30)) => {},
+                _ = shutdown.changed() => bail!("Background availability was stopped"),
+            }
         }
         let lock = {
             self.receiving
@@ -658,7 +674,7 @@ impl Engine {
                 .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
                 .clone()
         };
-        let _guard = lock.lock().await;
+        let guard = lock.lock_owned().await;
         let t = self
             .journal
             .lock()
@@ -682,7 +698,7 @@ impl Engine {
             file.seek(std::io::SeekFrom::Start(offset)).await?;
             let mut saved = vec![0; bytes.len()];
             file.read_exact(&mut saved).await?;
-            if digest(&saved) != digest(bytes) {
+            if saved.as_slice() != bytes.as_ref() {
                 bail!("Retried chunk differs from committed data");
             }
             return Ok(json!({"offset":offset+bytes.len() as u64,"duplicate":true}));
@@ -700,32 +716,37 @@ impl Engine {
             .unwrap()
             .entry(id.into())
             .or_insert((offset, std::time::Instant::now()));
-        let write_started = std::time::Instant::now();
-        let mut file = OpenOptions::new()
-            .write(true)
-            .open(self.partial(id)?)
-            .await?;
-        file.set_len(offset).await?;
-        file.seek(std::io::SeekFrom::Start(offset)).await?;
-        file.write_all(bytes).await?;
-        let write_ms = write_started.elapsed().as_secs_f64() * 1000.0;
-        let sync_started = std::time::Instant::now();
-        file.sync_data().await?;
-        let sync_ms = sync_started.elapsed().as_secs_f64() * 1000.0;
-        let offset = offset + bytes.len() as u64;
+        let path = self.partial(id)?;
+        let next_offset = offset + bytes.len() as u64;
+        let (_guard, write_ms, sync_ms) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let write_started = std::time::Instant::now();
+            let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
+            file.set_len(offset)?;
+            file.seek(SeekFrom::Start(offset))?;
+            file.write_all(&bytes)?;
+            let write_ms = write_started.elapsed().as_secs_f64() * 1000.0;
+            let sync_started = std::time::Instant::now();
+            file.sync_data()?;
+            Ok((
+                guard,
+                write_ms,
+                sync_started.elapsed().as_secs_f64() * 1000.0,
+            ))
+        })
+        .await??;
         {
             let mut j = self.journal.lock().unwrap();
             let t = j.transfers.get_mut(id).unwrap();
             if t.state == "cancelled" {
                 bail!("Transfer cancelled");
             }
-            t.offset = offset;
+            t.offset = next_offset;
             t.state = "receiving".into();
         }
         let journal_started = std::time::Instant::now();
         self.save()?;
         Ok(
-            json!({"offset":offset,"rxWriteMs":write_ms,"rxSyncMs":sync_ms,"rxJournalMs":journal_started.elapsed().as_secs_f64()*1000.0}),
+            json!({"offset":next_offset,"rxWriteMs":write_ms,"rxSyncMs":sync_ms,"rxJournalMs":journal_started.elapsed().as_secs_f64()*1000.0}),
         )
     }
     pub async fn complete_receive(&self, peer: &str, id: &str) -> Result<Value> {
@@ -868,7 +889,10 @@ impl Engine {
     }
 
     async fn await_final_save(&self, id: &str) -> Result<Value> {
-        for _ in 0..3600 {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3600);
+        let mut shutdown = self.shutdown.subscribe();
+        loop {
+            let changed = self.transfer_changed.notified();
             let t = self
                 .journal
                 .lock()
@@ -886,9 +910,15 @@ impl Engine {
                     t.error.unwrap_or_else(|| "Saving was interrupted".into())
                 );
             }
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            if *shutdown.borrow() {
+                bail!("Background availability was stopped");
+            }
+            tokio::select! {
+                _ = changed => {},
+                _ = tokio::time::sleep_until(deadline) => bail!("Destination save timed out"),
+                _ = shutdown.changed() => bail!("Background availability was stopped"),
+            }
         }
-        bail!("Destination save timed out")
     }
 }
 

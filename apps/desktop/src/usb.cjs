@@ -55,7 +55,7 @@ function createUsb({
 	async function refresh() {
 		const connected = await list();
 		if (!routes.size) return connected;
-		const { usbPeers } = await command({ action: "snapshot" });
+		const { usbPeers } = await command({ action: "dashboard" });
 		const forwards = (await adb(["forward", "--list"]))
 			.split(/\r?\n/)
 			.map((line) => line.trim().split(/\s+/));
@@ -94,7 +94,7 @@ function createUsb({
 				)
 			)
 				suspended.delete(peerId);
-		const snapshot = await command({ action: "snapshot" });
+		const snapshot = await command({ action: "dashboard" });
 		for (const device of attached.filter(
 			(d) => d.usb && d.state === "device",
 		)) {
@@ -182,7 +182,7 @@ function createUsb({
 			throw new Error(
 				"Connect and authorize this Android device over USB first",
 			);
-		const snapshot = await command({ action: "snapshot" });
+		const snapshot = await command({ action: "dashboard" });
 		const peer = snapshot.peers.find(
 			(p) =>
 				p.device.id === peerId &&

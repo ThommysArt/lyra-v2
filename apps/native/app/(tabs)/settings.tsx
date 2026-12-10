@@ -153,10 +153,10 @@ export default function Settings() {
 					<Button
 						title="Copy transfer diagnostics"
 						onPress={() =>
-							run(() =>
+							run(async () =>
 								Clipboard.setStringAsync(
 									transferDiagnostics(
-										snapshot,
+										await command({ action: "snapshot" }),
 										Constants.expoConfig?.extra?.lyraRelease?.label || "dev",
 									),
 								),

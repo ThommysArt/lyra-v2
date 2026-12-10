@@ -49,7 +49,7 @@ function createAccessory({ command, library = () => require("usb") }) {
 		const lib = library();
 		let device = lib.getDeviceList().find((d) => key(d) === id);
 		if (!device) throw Error("Selected USB device disconnected");
-		const snapshot = await command({ action: "snapshot" });
+		const snapshot = await command({ action: "dashboard" });
 		if (
 			!snapshot.peers.some(
 				(p) =>

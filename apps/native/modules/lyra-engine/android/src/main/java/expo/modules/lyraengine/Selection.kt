@@ -80,7 +80,7 @@ object Selection {
   else archive(context,"$name.apks","app"){zip->for((index,path)in paths.withIndex()){zip.putNextEntry(ZipEntry(if(index==0)"base.apk"else "split-$index.apk"));File(path).inputStream().use{it.copyTo(zip,64*1024)};zip.closeEntry()}}
  }
  fun readText(context:Context,id:String):String {
-  val transfers=NativeBridge.call("snapshot").getJSONArray("transfers");val transfer=(0 until transfers.length()).map{transfers.getJSONObject(it)}.firstOrNull{it.getString("id")==id}?:throw IllegalStateException("Unknown transfer")
+  val transfer=NativeBridge.call("transferDetails","id" to id)
   require(transfer.optString("kind")=="text"&&transfer.getString("direction")=="receive"&&transfer.getString("state")=="complete"&&transfer.getLong("size")<=256*1024){"Text is not ready"}
   return context.contentResolver.openInputStream(Uri.parse(transfer.getString("destination")))?.use{input->val buffer=ByteArray(8192);val output=java.io.ByteArrayOutputStream();while(output.size()<=256*1024){val count=input.read(buffer,0,minOf(buffer.size,256*1024+1-output.size()));if(count<0)break;output.write(buffer,0,count)};val bytes=output.toByteArray();require(bytes.size<=256*1024){"Text is too large"};bytes.toString(Charsets.UTF_8)}?:throw IllegalStateException("Cannot open received text")
  }

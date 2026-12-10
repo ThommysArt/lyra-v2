@@ -10,12 +10,19 @@ import BottomSheet, {
 	BottomSheetScrollView,
 } from "@gorhom/bottom-sheet";
 import { useFocusEffect } from "expo-router";
-import { type ReactNode, useCallback, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { ActivityIndicator, Modal, Pressable, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLyra } from "../../features/lyra";
 import { Text } from "../../features/text";
+import { tabBarController } from "../../features/tab-controller";
 import { Button, Page, Symbol, useTheme } from "../../features/ui";
 import Native from "../../modules/lyra-engine";
 
@@ -41,6 +48,9 @@ export default function Files() {
 			({ confirmed, device }) => confirmed && device.platform !== "android",
 		) ?? [];
 	const peer = peers.find(({ device }) => device.id === target?.peerId);
+	useEffect(() => {
+		tabBarController.scrollToTop("files", false);
+	}, [path]);
 
 	useFocusEffect(
 		useCallback(
@@ -74,7 +84,10 @@ export default function Files() {
 		} catch (failure) {
 			if (current())
 				setError(
-					(failure instanceof Error ? failure.message : String(failure)).replace(
+					(failure instanceof Error
+						? failure.message
+						: String(failure)
+					).replace(
 						/^.*?\bCaused by: java\.lang\.(?:IllegalStateException|IllegalArgumentException):\s*/s,
 						"",
 					),
@@ -139,19 +152,34 @@ export default function Files() {
 	}
 
 	const disabled = pending !== "";
-	return (
-		<Page
-			title="Files"
-			action={
-				peer && (
-					<Button
-						title="Change device"
-						disabled={disabled}
-						onPress={() => setChoosing(true)}
-					/>
-				)
-			}
-		>
+	const renderFile = ({ item: entry }: { item: RemoteFile }) => {
+		if (!target || !listing) return null;
+		return (
+			<Pressable
+				accessibilityRole="button"
+				disabled={disabled}
+				key={entry.name}
+				style={[s.row, { paddingVertical: 10 }]}
+				onPress={() =>
+					entry.directory
+						? browse(target, [...path, entry.name], undefined, listing.grant)
+						: setFile(entry)
+				}
+			>
+				<Symbol name={entry.directory ? "folder" : "file"} size={19} />
+				<View style={{ flex: 1 }}>
+					<Text style={s.buttonText}>{entry.name}</Text>
+					{!entry.directory && <Text style={s.small}>{bytes(entry.size)}</Text>}
+				</View>
+				<Symbol
+					name={entry.directory ? "chevron-right" : "more-horizontal"}
+					size={17}
+				/>
+			</Pressable>
+		);
+	};
+	const intro = (
+		<>
 			{!running ? (
 				<View style={s.empty}>
 					<Text style={s.body}>
@@ -246,61 +274,53 @@ export default function Files() {
 							{listing.entries.length === 0 && (
 								<Text style={s.body}>This folder is empty.</Text>
 							)}
-							{listing.entries.map((entry) => (
-								<Pressable
-									accessibilityRole="button"
-									disabled={disabled}
-									key={entry.name}
-									style={[s.row, { paddingVertical: 10 }]}
-									onPress={() =>
-										entry.directory
-											? browse(
-													target,
-													[...path, entry.name],
-													undefined,
-													listing.grant,
-												)
-											: setFile(entry)
-									}
-								>
-									<Symbol
-										name={entry.directory ? "folder" : "file"}
-										size={19}
-									/>
-									<View style={{ flex: 1 }}>
-										<Text style={s.buttonText}>{entry.name}</Text>
-										{!entry.directory && (
-											<Text style={s.small}>{bytes(entry.size)}</Text>
-										)}
-									</View>
-									<Symbol
-										name={entry.directory ? "chevron-right" : "more-horizontal"}
-										size={17}
-									/>
-								</Pressable>
-							))}
-							{listing.next && (
-								<Button
-									title="Load more"
-									disabled={disabled}
-									onPress={() =>
-										browse(target, path, listing.next!, listing.grant)
-									}
-								/>
-							)}
-							{error && path.length > 0 && (
-								<Button
-									title="Open computer"
-									disabled={disabled}
-									onPress={() => browse(target, [])}
-								/>
-							)}
 						</>
 					) : target && !disabled ? (
 						<Button title="Try again" onPress={() => browse(target, [])} />
 					) : null}
 				</View>
 			)}
+		</>
+	);
+	const footer =
+		listing && target ? (
+			<View style={{ gap: 10 }}>
+				{listing.next && (
+					<Button
+						title="Load more"
+						disabled={disabled}
+						onPress={() => browse(target, path, listing.next!, listing.grant)}
+					/>
+				)}
+				{error && path.length > 0 && (
+					<Button
+						title="Open computer"
+						disabled={disabled}
+						onPress={() => browse(target, [])}
+					/>
+				)}
+			</View>
+		) : null;
+	return (
+		<Page
+			title="Files"
+			action={
+				peer && (
+					<Button
+						title="Change device"
+						disabled={disabled}
+						onPress={() => setChoosing(true)}
+					/>
+				)
+			}
+			list={{
+				data: running && peer ? listing?.entries ?? [] : [],
+				renderItem: renderFile,
+				keyExtractor: (entry) => entry.name,
+				intro,
+				footer,
+			}}
+		>
 			{choosing && (
 				<FilesDrawer title="Choose a device" close={() => setChoosing(false)}>
 					<Text style={s.small}>Connection</Text>

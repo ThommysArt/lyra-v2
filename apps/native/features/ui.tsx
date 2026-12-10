@@ -6,6 +6,7 @@ import {
 	
 	StyleSheet,
 	ScrollView,
+	type FlatListProps,
 	View,
 	type ViewStyle,
 	Platform,
@@ -136,14 +137,19 @@ export function PairingLinkInput({
 	);
 }
 
-export function Page({
+export function Page<Item>({
 	title,
 	action,
 	children,
+	list,
 }: {
 	title: string;
 	action?: React.ReactNode;
-	children: React.ReactNode;
+	children?: React.ReactNode;
+	list?: Pick<FlatListProps<Item>, "data" | "renderItem" | "keyExtractor" | "ListEmptyComponent" | "onEndReached"> & {
+		intro?: React.ReactNode;
+		footer?: React.ReactNode;
+	};
 }) {
 	const { s, colors } = useTheme();
 
@@ -152,19 +158,8 @@ export function Page({
 		title.toLowerCase(),
 	);
 	const insets = useSafeAreaInsets();
-	return (
-		<View style={s.page}>
-			<Animated.ScrollView
-				ref={scrollRef}
-				onScroll={onScroll}
-				scrollEventThrottle={16}
-				contentContainerStyle={{
-					paddingTop: insets.top + 20,
-					paddingHorizontal: 20,
-					paddingBottom: insets.bottom + 106,
-				}}
-				showsVerticalScrollIndicator={false}
-			>
+	const header = (
+		<>
 				<View style={s.header}>
 					<Text style={s.h1}>{title}</Text>
 					{action}
@@ -180,8 +175,47 @@ export function Page({
 						<Symbol name="x" size={16} />
 					</Pressable>
 				) : null}
-				{children}
-			</Animated.ScrollView>
+		</>
+	);
+	const scrollProps = {
+		onScroll,
+		scrollEventThrottle: 16,
+		contentContainerStyle: {
+			paddingTop: insets.top + 20,
+			paddingHorizontal: 20,
+			paddingBottom: insets.bottom + 106,
+		},
+		showsVerticalScrollIndicator: false,
+	};
+	const bindList = React.useCallback((view: React.ElementRef<typeof Animated.FlatList> | null) => {
+		// RN types its responder as an element, but the default list scroll component returns its ScrollView.
+		scrollRef.current = (view?.getScrollResponder() as unknown as ScrollView) ?? null;
+	}, [scrollRef]);
+	return (
+		<View style={s.page}>
+			{list ? (
+				<>
+					<Animated.FlatList
+						{...scrollProps}
+						data={list.data}
+						renderItem={list.renderItem}
+						keyExtractor={list.keyExtractor}
+						onEndReached={list.onEndReached}
+						ListEmptyComponent={list.ListEmptyComponent}
+						ref={bindList}
+						ListHeaderComponent={<>{header}{list.intro}</>}
+						ListFooterComponent={list.footer ? <>{list.footer}</> : undefined}
+						initialNumToRender={12}
+						windowSize={7}
+					/>
+					{children}
+				</>
+			) : (
+				<Animated.ScrollView ref={scrollRef} {...scrollProps}>
+					{header}
+					{children}
+				</Animated.ScrollView>
+			)}
 		</View>
 	);
 }

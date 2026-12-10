@@ -1,5 +1,6 @@
 import React, {
 	createContext,
+	useCallback,
 	useContext,
 	useEffect,
 	useRef,
@@ -66,11 +67,11 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
  const [fullscreen, setFullscreen] = useState(false);
 	const media = useRef<ScreenController | null>(null);
  const snapshotRef=useRef(snapshot);snapshotRef.current=snapshot;
-	const command = async (c: Command) => {
+	const command = useCallback(async (c: Command) => {
 		const value = JSON.parse(await Native.commandAsync(JSON.stringify(c)));
 		if (value.error) throw new Error(value.error);
 		return value.result;
-	};
+	}, []);
 	const run = (fn: () => Promise<unknown>) => {
 		setBusy(true);
 		setError("");
@@ -104,11 +105,14 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 	useEffect(() => {
 		let live = true,
 			fetching = false,
-			last = 0;
+			last = 0,
+			instance = "",
+			previous = "",
+			screenStatus: ScreenState["status"] = "idle";
 		const controller = new ScreenController({
 			nativeSender: {
 				start: async (target, peerId, sessionId) => {
-					const state: Snapshot = await command({ action: "snapshot" });
+					const state: Snapshot = await command({ action: "dashboard" });
 					const peer = state.peers.find(
 						(p) => p.device.id === peerId && p.confirmed,
 					)?.device;
@@ -166,14 +170,18 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 				} as any)) as unknown as Stream,
 			send: (peerId, message) => command({ action: "signal", peerId, message }),
 			update: (s) => {
+				screenStatus = s.status;
                 if(s.status==="idle"&&s.error)setError(s.error);
 				if (live) setScreen(s);
 			},
 		});
 		media.current = controller;
-		const applyEvents = async (s: Snapshot) => {
-			if (s.events.length && s.events.at(-1)!.seq < last) last = 0;
-			for (const event of s.events.filter((e) => e.seq > last)) {
+		const readDashboard = () => command({ action: "dashboard", instance, afterEvent: last }) as
+			Promise<Omit<Snapshot, "transfers"> & { instance: string }>;
+		const applyEvents = async (s: Awaited<ReturnType<typeof readDashboard>>) => {
+			if (s.instance !== instance) last = 0;
+			instance = s.instance;
+			for (const event of s.events) {
 				last = event.seq;
 				if (event.kind === "signal")
 					await controller.receive(
@@ -190,18 +198,28 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 			if (fetching) return;
 			fetching = true;
 			try {
-				const s: Snapshot = await command({ action: "snapshot" });
+				const dashboard = await readDashboard();
 				if (!live) return;
-				snapshotRef.current=s;setSnapshot(s);
+				const { instance: _, events: _events, ...fields } = dashboard;
+				const key = JSON.stringify(fields);
+				if (key !== previous) {
+					previous = key;
+					const s = { ...fields, transfers: [], events: [] };
+					snapshotRef.current = s;
+					setSnapshot(s);
+				}
 				setRunning(true);
-                await applyEvents(s);
-                const capture = JSON.parse(await Native.screenStatusAsync());
-                // A stop signal can arrive between the first snapshot and a socket error.
-                // Re-read queued control events before treating the closed stream as failure.
-                if (capture.error) await applyEvents(await command({ action: "snapshot" }));
-                await controller.nativeStatus(capture);
-				const files = JSON.parse(await Native.takeSharedFilesAsync());
-				if (files.length) {setShared((v) => [...v, ...files]);setComposerVisible(true);}
+				await applyEvents(dashboard);
+				if (screenStatus !== "idle") {
+					const capture = JSON.parse(await Native.screenStatusAsync());
+					// A stop signal can arrive before the socket reports an error.
+					if (capture.error) await applyEvents(await readDashboard());
+					await controller.nativeStatus(capture);
+				}
+				if (AppState.currentState !== "background") {
+					const files = JSON.parse(await Native.takeSharedFilesAsync());
+					if (files.length) {setShared((v) => [...v, ...files]);setComposerVisible(true);}
+				}
 			} catch {
 				if (live) setRunning(false);
 			} finally {

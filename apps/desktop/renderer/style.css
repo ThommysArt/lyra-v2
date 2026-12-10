@@ -507,6 +507,8 @@ button svg {
 	color: #e89090 !important;
 }
 .transfer-row {
+	content-visibility: auto;
+	contain-intrinsic-block-size: auto 72px;
 	display: flex;
 	align-items: flex-start;
 	gap: 18px;

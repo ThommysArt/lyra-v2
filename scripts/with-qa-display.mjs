@@ -143,6 +143,16 @@ if (state.runtime.length > 60) {
 const [command, ...args] = process.argv.slice(2);
 if (!command)
 	throw Error("Usage: node scripts/with-qa-display.mjs <command> [args...]");
+const desktopEnvironment = [
+	"DISPLAY",
+	"WAYLAND_DISPLAY",
+	"XAUTHORITY",
+	"XDG_RUNTIME_DIR",
+	"XDG_SESSION_TYPE",
+	"GDK_BACKEND",
+	"GTK_USE_PORTAL",
+	"ELECTRON_OZONE_PLATFORM_HINT",
+];
 const env = {
 	...process.env,
 	DISPLAY: state.display,
@@ -153,6 +163,11 @@ const env = {
 	GTK_USE_PORTAL: "0",
 	ELECTRON_OZONE_PLATFORM_HINT: "x11",
 	LYRA_QA_ISOLATED_DISPLAY: "1",
+	LYRA_QA_DESKTOP_ENV:
+		process.env.LYRA_QA_DESKTOP_ENV ||
+		JSON.stringify(
+			desktopEnvironment.map((name) => [name, process.env[name] ?? null]),
+		),
 };
 delete env.WAYLAND_DISPLAY;
 console.log(`Desktop QA isolated on ${state.display}`);

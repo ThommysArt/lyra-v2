@@ -30,7 +30,7 @@ test("USB tunnel pins the paired identity and removes only its own mappings", as
 		},
 		command: async (cmd) => {
 			commands.push(cmd);
-			if (cmd.action === "snapshot")
+			if (cmd.action === "dashboard")
 				return {
 					device: { address: "https://192.168.0.2:53328" },
 					peers: [
@@ -87,7 +87,7 @@ test("a pin rejection rolls back both mappings without saving a route", async ()
 			};
 		},
 		command: async (cmd) => {
-			if (cmd.action === "snapshot")
+			if (cmd.action === "dashboard")
 				return {
 					device: { address: "https://127.0.0.1:1" },
 					peers: [
@@ -158,7 +158,7 @@ test("queued concurrent USB reconnects never leak owned tunnel mappings", async 
 			return { stdout: value };
 		},
 		command: async (cmd) =>
-			cmd.action === "snapshot"
+			cmd.action === "dashboard"
 				? {
 						device: { address: "https://127.0.0.1:53328" },
 						peers: [
@@ -191,7 +191,7 @@ test("shutdown removes owned ADB mappings when the engine stops replying", async
 		cleanupTimeoutMs: 25,
 		command: async (cmd) => {
 			if (frozen) return new Promise(() => {});
-			if (cmd.action === "snapshot")
+			if (cmd.action === "dashboard")
 				return {
 					device: { address: "https://127.0.0.1:1" },
 					peers: [
@@ -260,7 +260,7 @@ for (const missing of ["device", "forward", "reverse"]) {
 			},
 			command: async (cmd) => {
 				commands.push(cmd);
-				return cmd.action === "snapshot"
+				return cmd.action === "dashboard"
 					? {
 							device: { address: "https://127.0.0.1:53328" },
 							peers: [
@@ -345,7 +345,7 @@ test("USB auto-discovery pins the paired identity, repairs lost mappings and res
 			return { stdout: port };
 		},
 		command: async (cmd) => {
-			if (cmd.action === "snapshot")
+			if (cmd.action === "dashboard")
 				return {
 					device: { address: "https://192.168.1.2:53328" },
 					usbPeers: [...activePeers],

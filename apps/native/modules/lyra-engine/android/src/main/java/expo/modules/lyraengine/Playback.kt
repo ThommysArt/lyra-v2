@@ -78,7 +78,7 @@ class LyraPlaybackActivity:Activity() {
  }
  private fun poll(){if(closed)return;worker.execute{
   try{
-   val snapshot=NativeBridge.call("snapshot");val all=snapshot.optJSONArray("playback");var found:JSONObject?=null
+   val snapshot=NativeBridge.call("dashboard");val all=snapshot.optJSONArray("playback");var found:JSONObject?=null
    if(all!=null)for(i in 0 until all.length()){val s=all.getJSONObject(i);if(s.optString("id")==id)found=s}
    val s=found
    main.post{

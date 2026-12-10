@@ -13,7 +13,7 @@ const {
 	nativeImage,
 	clipboard,
 } = require("electron");
-const { spawn } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -87,8 +87,10 @@ function sharedArgs(args) {
 	return files;
 }
 app.on("second-instance", (_, args) => {
-	pendingFiles.push(...sharedArgs(args.slice(1)));
-	window?.show();
+	const files = sharedArgs(args.slice(1));
+	pendingFiles.push(...files);
+	if (files.length || !args.includes("--hidden")) openWindow();
+	if (files.length) window?.webContents.send("lyra:shared-files-ready");
 });
 function enginePath() {
 	const executable =
@@ -236,6 +238,7 @@ function startEngine() {
 					disableDiscovery: false,
 				},
 				masterKey: key,
+				deviceOnly: true,
 			}) + "\n",
 		);
 		key = "";
@@ -255,7 +258,19 @@ async function command(cmd) {
 		engine.stdin.write(JSON.stringify({ ...cmd, requestId }) + "\n");
 	});
 }
-async function makeWindow() {
+function openWindow(show = true) {
+	if (quit || !app.isReady()) return;
+	if (!window) {
+		void makeWindow(show).catch((error) => {
+			console.error("Could not load the Lyra window", error);
+			window?.destroy();
+		});
+	} else if (show) {
+		if (window.isMinimized()) window.restore();
+		window.show();
+	}
+}
+async function makeWindow(show) {
 	window = new BrowserWindow({
 		width: 1100,
 		height: 780,
@@ -267,14 +282,13 @@ async function makeWindow() {
 		roundedCorners: true,
 		autoHideMenuBar: true,
 		icon: path.join(__dirname, "../resources/icons/256x256.png"),
-		show: !process.argv.includes("--hidden"),
+		show,
 		webPreferences: {
 			backgroundThrottling: false,
 			preload: path.join(__dirname, "preload.cjs"),
 			contextIsolation: true,
 			nodeIntegration: false,
 			sandbox: true,
-			backgroundThrottling: false,
 		},
 	});
 	window.on("close", (e) => {
@@ -283,6 +297,7 @@ async function makeWindow() {
 			window.hide();
 		}
 	});
+	window.on("closed", () => { window = undefined; });
 	window.setMenu(null);
 	window.webContents.setWindowOpenHandler(({ url }) => {
 		const target = new URL(url),
@@ -314,7 +329,6 @@ async function makeWindow() {
 					contextIsolation: true,
 					nodeIntegration: false,
 					sandbox: true,
-					backgroundThrottling: false,
 				},
 			},
 		};
@@ -420,6 +434,8 @@ const allowed = new Set([
 		? ["setPeerAddress"]
 		: []),
 	"snapshot",
+	"dashboard",
+	"transferHistory",
 	"invite",
 	"pair",
 	"approvePair",
@@ -497,7 +513,7 @@ ipcMain.handle("lyra:playback", async (event, cmd) => {
 	const id = new URL(target.webContents.getURL()).searchParams.get("playback");
 	if (!id) throw new Error("Playback viewer only");
 	if (cmd?.action === "playbackSnapshot")
-		return (await command({ action: "snapshot" })).playback.filter(
+		return (await command({ action: "playbackSnapshot" })).filter(
 			(s) => s.id === id,
 		);
 	if (
@@ -603,16 +619,11 @@ ipcMain.handle("lyra:paste", async (event) => {
 });
 ipcMain.handle("lyra:read-text", async (event, id) => {
 	checkSender(event);
-	const snapshot = await command({ action: "snapshot" });
-	const transfer = snapshot.transfers.find(
-		(t) =>
-			t.id === id &&
-			t.kind === "text" &&
-			t.direction === "receive" &&
-			t.state === "complete" &&
-			t.size <= TEXT_LIMIT,
-	);
-	if (!transfer?.destination) throw new Error("Text is not ready");
+	const transfer = await command({ action: "transferDetails", id });
+	if (!transfer?.destination || transfer.kind !== "text" ||
+		transfer.direction !== "receive" || transfer.state !== "complete" ||
+		transfer.size > TEXT_LIMIT)
+		throw new Error("Text is not ready");
 	const handle = await fs.promises.open(transfer.destination, "r");
 	try {
 		const bytes = Buffer.alloc(TEXT_LIMIT + 1);
@@ -645,11 +656,9 @@ ipcMain.handle("lyra:shared-files", (event) => {
 });
 ipcMain.handle("lyra:reveal", async (event, id) => {
 	checkSender(event);
-	const s = await command({ action: "snapshot" });
-	const t = s.transfers.find(
-		(t) => t.id === id && t.state === "complete" && t.direction === "receive",
-	);
-	if (t?.destination) shell.showItemInFolder(t.destination);
+	const t = await command({ action: "transferDetails", id });
+	if (t?.destination && t.state === "complete" && t.direction === "receive")
+		shell.showItemInFolder(t.destination);
 });
 ipcMain.handle("lyra:settings", async (event, value) => {
 	checkSender(event);
@@ -686,21 +695,21 @@ function chromeSender(event) {
 		throw new Error("Invalid window");
 	return target;
 }
-ipcMain.handle("lyra:chrome-info", (event) => {
+let chromeSide;
+function windowControlsSide() {
+	chromeSide ??= process.platform === "linux"
+		? new Promise((resolve) => {
+			execFile("gsettings", ["get", "org.gnome.desktop.wm.preferences", "button-layout"],
+				{ timeout: 1000 }, (error, layout) => {
+					resolve(!error && layout.split(":")[0].includes("close") ? "left" : "right");
+				});
+		})
+		: Promise.resolve(process.platform === "darwin" ? "left" : "right");
+	return chromeSide;
+}
+ipcMain.handle("lyra:chrome-info", async (event) => {
 	const target = chromeSender(event);
-	let side = process.platform === "darwin" ? "left" : "right";
-	if (process.platform === "linux")
-		try {
-			const layout = require("node:child_process")
-				.execFileSync(
-					"gsettings",
-					["get", "org.gnome.desktop.wm.preferences", "button-layout"],
-					{ encoding: "utf8", timeout: 1000 },
-				)
-				.replaceAll("'", "")
-				.trim();
-			if (layout.split(":")[0].includes("close")) side = "left";
-		} catch {}
+	const side = await windowControlsSide();
 	return {
 		side,
 		platform: process.platform,
@@ -786,9 +795,9 @@ app
 	.then(async () => {
 		if (!lock) return;
 		Menu.setApplicationMenu(null);
-		pendingFiles = sharedArgs(process.argv.slice(app.isPackaged ? 1 : 2));
+		pendingFiles.push(...sharedArgs(process.argv.slice(app.isPackaged ? 1 : 2)));
 		startEngine();
-		await makeWindow();
+		if (!process.argv.includes("--hidden") || pendingFiles.length) openWindow();
 		const discoverUsb = async () => {
 			if (quit) return;
 			try {
@@ -814,7 +823,7 @@ app
 		tray.setToolTip("Lyra");
 		tray.setContextMenu(
 			Menu.buildFromTemplate([
-				{ label: "Open Lyra", click: () => window.show() },
+				{ label: "Open Lyra", click: () => openWindow() },
 				{
 					label: "Quit Lyra",
 					click: () => {
@@ -824,16 +833,23 @@ app
 				},
 			]),
 		);
-		tray.on("click", () => window.show());
+		tray.on("click", () => openWindow());
 		let advertisedHost = addresses()[0] || "127.0.0.1";
-		const timer = setInterval(async () => {
+		const refreshAddress = setInterval(async () => {
 			try {
 				const host = addresses()[0] || "127.0.0.1";
 				if (host !== advertisedHost) {
 					await command({ action: "setAddress", host });
 					advertisedHost = host;
 				}
-				const s = await command({ action: "snapshot" });
+			} catch {}
+		}, 5000);
+		refreshAddress.unref();
+		let revision, instance;
+		const background = async () => {
+			try {
+				const s = await command({ action: "backgroundSnapshot", revision, instance, afterEvent: lastEvent });
+				instance = s.instance;
 				const incoming = new Set(
 					(s.playback ?? [])
 						.filter((p) => p.status === "incoming")
@@ -853,38 +869,34 @@ app
 								body: session.title,
 							});
 							notice.on("click", () => {
-								window.show();
-								window.focus();
+								openWindow();
 							});
 							notice.show();
 						}
 					}
 				// Keep prepared archives for resume; remove only app-owned sources
 				// once every transfer using them has reached a terminal state.
-				for (const source of new Set(
-					s.transfers.map((t) => t.source).filter(Boolean),
-				)) {
+				let sourcesClean = true;
+				for (const source of s.finishedSources ?? []) {
 					if (
 						path.dirname(source) !== selectionDirectory ||
 						!/^[-a-f0-9]{36}\.(zip|txt|png)$/.test(path.basename(source))
-					)
-						continue;
-					if (
-						s.transfers.some(
-							(t) =>
-								t.source === source &&
-								!["complete", "cancelled"].includes(t.state),
-						)
-					)
-						continue;
+					) continue;
 					try {
 						await fs.promises.rm(source, { force: true });
 						approvedFiles.delete(source);
 						contentMetadata.delete(source);
-					} catch {}
+					} catch {
+						sourcesClean = false;
+					}
 				}
-				for (const e of s.events.filter((e) => e.seq > lastEvent)) {
+				if (sourcesClean) revision = s.revision;
+				for (const e of s.events) {
 					lastEvent = e.seq;
+					// The renderer owns the media controller. Start it for incoming
+					// requests even when Lyra was launched in the tray.
+					if (e.kind === "signal" && ["share-request", "view-request"].includes(e.data.message?.type))
+						openWindow(false);
 					if (
 						(["pairRequest", "transferOffer", "transferComplete"].includes(
 							e.kind,
@@ -906,13 +918,14 @@ app
 											: "Transfer complete",
 							body: e.data.name || e.data.device?.name || "Open Lyra to review",
 						});
-						n.on("click", () => window.show());
+						n.on("click", () => openWindow());
 						n.show();
 					}
 				}
 			} catch {}
-		}, 1500);
-		timer.unref();
+			if (!quit) setTimeout(background, 1000).unref();
+		};
+		void background();
 	})
 	.catch((e) => {
 		dialog.showErrorBox("Lyra could not start", e.message);
@@ -941,4 +954,6 @@ app.on("before-quit", (event) => {
 	engine?.stdin.end();
 });
 app.on("window-all-closed", () => {});
-app.on("activate", () => window?.show());
+app.on("activate", (_, hasVisibleWindows) => {
+	if (!hasVisibleWindows) openWindow();
+});
