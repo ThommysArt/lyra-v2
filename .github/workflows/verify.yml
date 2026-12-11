@@ -80,7 +80,7 @@ jobs:
       - run: pnpm --filter desktop package --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.upload-packages
         with:
           name: Lyra-${{ steps.release.outputs.label }}-${{ runner.os }}
@@ -132,7 +132,7 @@ jobs:
       - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
       # CI rebuilds an existing label in an isolated checkout; replace its staged manifest entry.
       - run: pnpm release:collect android --replace
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.upload-packages
         with:
           name: Lyra-${{ steps.release.outputs.label }}-Android
