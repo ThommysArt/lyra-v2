@@ -15,7 +15,7 @@ dependencies {
  implementation 'androidx.mediarouter:mediarouter:1.8.1'
  implementation 'androidx.core:core-ktx:1.15.0'
  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
- implementation 'org.bouncycastle:bcprov-jdk18on:1.85'
+ implementation 'org.bouncycastle:bcprov-jdk18on:1.87'
  constraints {
   implementation('com.google.code.gson:gson:2.8.9') {
    because 'Earlier versions are affected by GHSA-4jrv-ppp4-jm57'
