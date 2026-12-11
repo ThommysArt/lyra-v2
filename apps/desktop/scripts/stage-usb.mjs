@@ -7,8 +7,21 @@ const source=dirname(require.resolve("usb/package.json"));
 const metadata=require("usb/package.json");
 const target=new URL("../engine/",import.meta.url);
 await mkdir(target,{recursive:true});
-const archive=new URL(`node-usb-${metadata.version}-source.tar.gz`,target);
-const result=spawnSync("tar",["-C",source,"--exclude=./node_modules","--exclude=./build","--exclude=./prebuilds","-czf",archive.pathname,"."],{stdio:"inherit"});
+const archive = `node-usb-${metadata.version}-source.tar.gz`;
+const result = spawnSync(
+  "tar",
+  [
+    "-C",
+    source,
+    "--exclude=./node_modules",
+    "--exclude=./build",
+    "--exclude=./prebuilds",
+    "-czf",
+    archive,
+    ".",
+  ],
+  { cwd: target, stdio: "inherit" },
+);
 if(result.status!==0)throw Error("Cannot stage the matching node-usb source");
 await copyFile(join(source,"LICENSE"),new URL("node-usb-LICENSE",target));
 await copyFile(join(source,"libusb/COPYING"),new URL("libusb-COPYING",target));
