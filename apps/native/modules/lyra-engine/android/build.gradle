@@ -15,6 +15,17 @@ dependencies {
  implementation 'androidx.mediarouter:mediarouter:1.8.1'
  implementation 'androidx.core:core-ktx:1.15.0'
  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
- implementation 'org.bouncycastle:bcprov-jdk18on:1.82'
+ implementation 'org.bouncycastle:bcprov-jdk18on:1.85'
+ constraints {
+  implementation('com.google.code.gson:gson:2.8.9') {
+   because 'Earlier versions are affected by GHSA-4jrv-ppp4-jm57'
+  }
+  implementation('com.google.guava:guava:33.7.2-android') {
+   because 'Earlier versions are affected by GHSA-xxph-c9ww-hj94'
+  }
+  implementation('commons-io:commons-io:2.14.0') {
+   because 'Earlier versions are affected by GHSA-78wr-2p64-hpwj'
+  }
+ }
  testImplementation 'junit:junit:4.13.2'
 }

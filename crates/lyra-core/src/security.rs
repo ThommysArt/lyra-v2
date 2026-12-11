@@ -35,10 +35,13 @@ pub fn encode(data: impl AsRef<[u8]>) -> String {
 pub fn decode(data: &str) -> Result<Vec<u8>> {
     Ok(B64.decode(data)?)
 }
+fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    OsRng.fill_bytes(&mut bytes);
+    bytes
+}
 pub fn random_key() -> String {
-    let mut k = [0; 32];
-    OsRng.fill_bytes(&mut k);
-    encode(k)
+    encode(random_bytes::<32>())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -64,12 +67,11 @@ impl Secrets {
         }
         let cert = rcgen::generate_simple_self_signed(vec!["lyra.local".into()])?;
         let secrets = Self {
-            signing: encode(SigningKey::generate(&mut OsRng).to_bytes()),
+            signing: random_key(),
             certificate: encode(cert.cert.der()),
             tls_key: encode(cert.key_pair.serialize_der()),
         };
-        let mut nonce = [0; 24];
-        OsRng.fill_bytes(&mut nonce);
+        let nonce = random_bytes::<24>();
         let mut data = nonce.to_vec();
         data.extend(
             cipher
@@ -232,7 +234,7 @@ mod tests {
     use super::*;
     #[test]
     fn signature_binds_action_and_body() {
-        let key = SigningKey::generate(&mut OsRng);
+        let key = SigningKey::from_bytes(&random_bytes());
         let mut s = Signed::new(&key, "pair", serde_json::json!({"a":1}));
         assert!(s.verify("pair").is_ok());
         assert!(s.verify("commit").is_err());
