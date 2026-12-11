@@ -14,7 +14,14 @@ catalog:
   varlock: 1.23.0
   zod: ^4.5.4
 overrides:
-  vite@*: npm:@voidzero-dev/vite-plus-core@1.4.0
+  vite@*: npm:@voidzero-dev/vite-plus-core@1.5.1
+  cross-spawn@7: ^7.1.1
+  # electron-builder and its node-gyp dependency use tar's create/extract API.
+  tar@7: ^8.0.2
+  node-forge@1: ^1.4.4
+  terser@5: ^5.51.3
+  ws@7: ^7.5.14
+  ws@8: ^8.23.0
 patchedDependencies:
   expo-native-compact-tabs@0.2.1: patches/expo-native-compact-tabs@0.2.1.patch
   react-native-webrtc: patches/react-native-webrtc.patch

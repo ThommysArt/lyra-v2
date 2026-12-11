@@ -16,6 +16,11 @@ local.db-*
 # Environment variables
 .env
 .env*.local
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
 
 # IDEs and editors
 .vscode/*

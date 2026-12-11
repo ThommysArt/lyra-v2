@@ -31,3 +31,33 @@ The manifest records platform, size, SHA-256, source revision, working-tree stat
 Binaries are ignored by Git. Release manifests, checksums, and this documentation can be tracked. Android preview signing is for local testing; production distribution needs your signing configuration.
 
 Android development clients are built with `./scripts/build-android.sh --development`, or alongside the standalone APK with `--with-development`. The collector stages them as `Lyra-<label>-android-universal-development.apk` after checking their embedded version. They load current source from Metro; see [development workflow](../docs/development.md).
+
+## Distribute a binary
+
+Use a clean commit and record its SHA with the checksums. Before making an
+installer or APK downloadable, inventory its exact contents and include the
+required third-party license texts, copyright notices and corresponding source.
+Check the Rust engine, JavaScript dependencies, Android AARs and native
+libraries, fonts, runtimes and bundled helpers. Review the
+[third-party inventory](../THIRD_PARTY.md) and each component's actual terms.
+
+- Desktop packages carry the Lyra notices in their resources, the renderer's
+  generated notices in its build output, and separate AirPlay notices and
+  sources in the engine resources. Inspect the final package. Keep Electron
+  and Chromium notices and the matching sources for the copyleft helpers and
+  Windows runtime with the package.
+- Android APKs carry Lyra's notices and Kite's source and license texts in
+  their assets. Offer the exact Lyra source and build instructions alongside
+  the APK so recipients can rebuild it with a modified Kite. From that source,
+  replace the Kite library in
+  `apps/native/modules/lyra-engine/third_party/kite`, then build using the
+  [Android instructions](../README.md#build). A rebuild with a different
+  signing key needs a separate Android package ID to install alongside the
+  official app. Android requires the original signing key for in-place updates.
+- Review dependency advisories, platform signing and distribution requirements
+  for the intended channel. Publish the exact tested artifacts and matching
+  source links together.
+
+GitHub verification builds packages on pushes and pull requests. A maintainer
+can opt in to downloadable Actions artifacts by manually running the workflow
+on `main` after completing these checks.

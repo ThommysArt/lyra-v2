@@ -290,7 +290,10 @@ async fn dispatch(e: &Arc<Engine>, s: Signed, source: IpAddr) -> Result<Value> {
             Ok(json!({"ok":true}))
         }
         "ping" => {
-            if let Ok(device) = serde_json::from_value::<Device>(s.body["device"].clone()) {
+            if let Some(device) = serde_json::from_value::<Device>(s.body["device"].clone())
+                .ok()
+                .filter(|device| device.id == id && device.key == s.key)
+            {
                 e.learn_device(&device);
             }
             e.online.lock().unwrap().insert(id, now());

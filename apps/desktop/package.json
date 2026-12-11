@@ -1,5 +1,6 @@
 {
   "name": "desktop",
+  "license": "Apache-2.0",
   "version": "0.0.16-dev",
   "private": true,
   "description": "Local file transfer and view-only screen sharing between paired devices",
@@ -62,6 +63,26 @@
       "src/accessory.cjs"
     ],
     "extraResources": [
+      {
+        "from": "../../LICENSE",
+        "to": "licenses/Apache-2.0.txt"
+      },
+      {
+        "from": "../../NOTICE",
+        "to": "licenses/NOTICE"
+      },
+      {
+        "from": "../../THIRD_PARTY.md",
+        "to": "licenses/THIRD_PARTY.md"
+      },
+      {
+        "from": "node_modules/@fontsource-variable/dm-sans/LICENSE",
+        "to": "licenses/DM-Sans-OFL.txt"
+      },
+      {
+        "from": "node_modules/yazl/LICENSE",
+        "to": "licenses/yazl.txt"
+      },
       {
         "from": "engine",
         "to": "engine"

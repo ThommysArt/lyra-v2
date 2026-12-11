@@ -80,6 +80,22 @@ subprojects { project ->
 					.includes("expo.modules.lyraengine.NativeBridge")
 			)
 				fs.appendFileSync(proguard, keep);
+			const licenses = path.join(
+				c.modRequest.platformProjectRoot,
+				"app/src/main/assets/lyra-licenses",
+			);
+			const repo = path.resolve(c.modRequest.projectRoot, "../..");
+			const fontPackage = path.dirname(
+				require.resolve("@expo-google-fonts/dm-sans/package.json"),
+			);
+			fs.mkdirSync(licenses, { recursive: true });
+			for (const file of ["LICENSE", "NOTICE", "THIRD_PARTY.md"]) {
+				fs.copyFileSync(path.join(repo, file), path.join(licenses, file));
+			}
+			fs.copyFileSync(
+				path.join(fontPackage, "LICENSE_FONT"),
+				path.join(licenses, "DM-Sans-OFL.txt"),
+			);
 			const destination = path.join(
 				c.modRequest.platformProjectRoot,
 				"app/src/androidTest/java/app/lyra/share",

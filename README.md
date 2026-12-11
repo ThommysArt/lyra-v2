@@ -84,3 +84,12 @@ Desktop development uses a separate profile and available Vite/engine ports, so 
 The encrypted identity uses Android Keystore or Electron safeStorage protection. Desktop startup fails if no secure keyring is available. Pairing links contain public keys and addresses. Requests bind sender, recipient, action, payload, timestamp, and nonce. File bytes stay outside JavaScript. Android-to-desktop video uses native MediaProjection, hardware MediaCodec H.264, pinned TLS, and WebCodecs. Desktop-to-Android video uses WebRTC. Both use paired authenticated signaling.
 
 Desktop GUI stress tests use an isolated Linux display. Install Xvfb, xauth, and Openbox, then run `pnpm test:playback`, `pnpm test:native-video`, or `node scripts/stress-lifecycle.mjs`. To isolate another GUI command or an installed-app verification, use `node scripts/with-qa-display.mjs <command> [args...]`.
+
+## License and contributions
+
+Lyra's original work is licensed under [Apache 2.0](LICENSE).
+See [third-party notices](THIRD_PARTY.md) for bundled components and fonts,
+the [contribution guide](CONTRIBUTING.md) for pull requests, and the
+[security policy](SECURITY.md) for private vulnerability reports.
+The [privacy notes](docs/privacy.md) describe what the desktop and Android
+apps store and send.

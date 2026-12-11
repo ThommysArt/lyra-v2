@@ -684,7 +684,10 @@ async fn network_route_accepts_slow_pinned_tls_without_using_usb() {
     let mut peer = b.device.clone();
     peer.address = address.clone();
     peer.endpoints.clear();
-    a.temporary_routes.lock().unwrap().insert(peer.id.clone(), b.device.address.clone());
+    a.temporary_routes
+        .lock()
+        .unwrap()
+        .insert(peer.id.clone(), b.device.address.clone());
     assert_eq!(a.network_route(&peer).await.unwrap(), address);
     // A longer deadline must not bypass the paired certificate pin.
     peer.fingerprint = "0".repeat(64);
@@ -1032,13 +1035,16 @@ async fn remote_files_browse_by_default_and_enforce_path_and_peer_access() {
     let desktop = engine(&db, "Desktop", &desktop_key).await;
     let other = engine(&dc, "Other", &security::random_key()).await;
     for client in [&phone, &other] {
-        client.command(json!({"action":"pair","invite":desktop.invite()}))
+        client
+            .command(json!({"action":"pair","invite":desktop.invite()}))
             .await
             .unwrap();
     }
-    let list = |device: &Engine| json!({
-        "action":"listRemoteFiles","peerId":device.device.id,"path":[],"channel":"wifi"
-    });
+    let list = |device: &Engine| {
+        json!({
+            "action":"listRemoteFiles","peerId":device.device.id,"path":[],"channel":"wifi"
+        })
+    };
     assert!(phone.command(list(&desktop)).await.is_ok());
     let root = db.path().join("Shared");
     let nested = root.join("Images");
@@ -1081,66 +1087,119 @@ async fn remote_files_browse_by_default_and_enforce_path_and_peer_access() {
         "action":"fetchRemoteFile","peerId":desktop.device.id,"path":["Shared","Images","photo.png"],
         "grant":grant,"destination":download,"channel":"wifi","image":true,
     });
-    assert_eq!(phone.command(fetch.clone()).await.unwrap()["channel"], "wifi");
+    assert_eq!(
+        phone.command(fetch.clone()).await.unwrap()["channel"],
+        "wifi"
+    );
     assert_eq!(std::fs::read(&download).unwrap(), image);
     std::fs::remove_file(&download).unwrap();
 
     let client = security::client(&desktop.device.fingerprint).unwrap();
-    for invalid in [json!(["..","outside.txt"]), json!(["Shared","outside.txt"]), json!(["Shared",".hidden"]), json!(["etc","private.txt"])] {
-        let signed = Signed::for_peer(&phone.signing, &desktop.device.id, "filesRead",
-            json!({"path":invalid,"grant":grant,"max":u64::MAX}));
-        let response = client.post(format!("{}/files/read", desktop.device.address))
-            .json(&signed).send().await.unwrap();
+    for invalid in [
+        json!(["..", "outside.txt"]),
+        json!(["Shared", "outside.txt"]),
+        json!(["Shared", ".hidden"]),
+        json!(["etc", "private.txt"]),
+    ] {
+        let signed = Signed::for_peer(
+            &phone.signing,
+            &desktop.device.id,
+            "filesRead",
+            json!({"path":invalid,"grant":grant,"max":u64::MAX}),
+        );
+        let response = client
+            .post(format!("{}/files/read", desktop.device.address))
+            .json(&signed)
+            .send()
+            .await
+            .unwrap();
         assert!(!response.status().is_success());
     }
     fetch["channel"] = json!("usb");
     assert!(phone.command(fetch.clone()).await.is_err());
     fetch["channel"] = json!("tailscale");
-    assert!(phone.command(fetch.clone()).await.unwrap_err().to_string().contains("Enable Tailscale"));
+    assert!(phone
+        .command(fetch.clone())
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("Enable Tailscale"));
 
     if let Ok(ip) = std::env::var("LYRA_TEST_TAILSCALE_IPV4") {
-        let port = reqwest::Url::parse(&desktop.device.address).unwrap().port().unwrap();
+        let port = reqwest::Url::parse(&desktop.device.address)
+            .unwrap()
+            .port()
+            .unwrap();
         desktop.command(json!({
             "action":"setPeerNetwork","peerId":phone.device.id,"allowTailscale":true,"endpoints":[]
         })).await.unwrap();
-        phone.command(json!({
-            "action":"setPeerNetwork","peerId":desktop.device.id,"allowTailscale":true,
-            "endpoints":[format!("https://{ip}:{port}")]
-        })).await.unwrap();
+        phone
+            .command(json!({
+                "action":"setPeerNetwork","peerId":desktop.device.id,"allowTailscale":true,
+                "endpoints":[format!("https://{ip}:{port}")]
+            }))
+            .await
+            .unwrap();
         let mut over_overlay = list(&desktop);
         over_overlay["channel"] = json!("tailscale");
-        assert_eq!(phone.command(over_overlay.clone()).await.unwrap()["channel"], "tailscale");
-        assert_eq!(phone.command(fetch.clone()).await.unwrap()["channel"], "tailscale");
+        assert_eq!(
+            phone.command(over_overlay.clone()).await.unwrap()["channel"],
+            "tailscale"
+        );
+        assert_eq!(
+            phone.command(fetch.clone()).await.unwrap()["channel"],
+            "tailscale"
+        );
         assert_eq!(std::fs::read(&download).unwrap(), image);
         std::fs::remove_file(&download).unwrap();
         desktop.command(json!({
             "action":"setPeerNetwork","peerId":phone.device.id,"allowTailscale":false,"endpoints":[]
         })).await.unwrap();
-        assert!(phone.command(over_overlay).await.unwrap_err().to_string().contains("Tailscale is disabled"));
+        assert!(phone
+            .command(over_overlay)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Tailscale is disabled"));
     }
 
     desktop.stop();
     let restarted = engine(&db, "Desktop", &desktop_key).await;
-    phone.command(json!({
-        "action":"setPeerAddress","peerId":desktop.device.id,"address":restarted.device.address
-    })).await.unwrap();
-    assert_eq!(phone.command(list(&restarted)).await.unwrap()["grant"], grant);
-    restarted.command(json!({
-        "action":"setFileAccess","peerId":phone.device.id,"enabled":false
-    })).await.unwrap();
+    phone
+        .command(json!({
+            "action":"setPeerAddress","peerId":desktop.device.id,"address":restarted.device.address
+        }))
+        .await
+        .unwrap();
+    assert_eq!(
+        phone.command(list(&restarted)).await.unwrap()["grant"],
+        grant
+    );
+    restarted
+        .command(json!({
+            "action":"setFileAccess","peerId":phone.device.id,"enabled":false
+        }))
+        .await
+        .unwrap();
     assert!(phone.command(list(&restarted)).await.is_err());
-    other.command(json!({
-        "action":"setPeerAddress","peerId":desktop.device.id,"address":restarted.device.address
-    })).await.unwrap();
+    other
+        .command(json!({
+            "action":"setPeerAddress","peerId":desktop.device.id,"address":restarted.device.address
+        }))
+        .await
+        .unwrap();
     let mut other_request = list(&restarted);
     other_request["grant"] = grant.clone();
     assert!(other.command(other_request).await.is_err());
     fetch["channel"] = json!("wifi");
     assert!(phone.command(fetch).await.is_err());
     assert!(!download.exists());
-    restarted.command(json!({
-        "action":"setFileAccess","peerId":phone.device.id,"enabled":true
-    })).await.unwrap();
+    restarted
+        .command(json!({
+            "action":"setFileAccess","peerId":phone.device.id,"enabled":true
+        }))
+        .await
+        .unwrap();
     assert!(phone.command(list(&restarted)).await.is_ok());
     phone.stop();
     restarted.stop();
@@ -1162,7 +1221,8 @@ async fn dashboard_and_history_keep_independent_cursors() {
             "id":id,"peerId":"fixture","name":format!("File {number}"),"size":1,
             "hash":"","offset":0,"state":state,"direction":direction,"startedAt":number,
             "bytesPerSecond":0,"metrics":{}
-        })).unwrap();
+        }))
+        .unwrap();
         local.journal.lock().unwrap().transfers.insert(id, transfer);
     }
     local.save().unwrap();
@@ -1170,7 +1230,10 @@ async fn dashboard_and_history_keep_independent_cursors() {
     let dashboard = local.command(json!({"action":"dashboard"})).await.unwrap();
     assert!(dashboard.get("transfers").is_none());
     assert_eq!(dashboard["events"][0]["kind"], "first");
-    let history = local.command(json!({"action":"transferHistory","limit":2})).await.unwrap();
+    let history = local
+        .command(json!({"action":"transferHistory","limit":2}))
+        .await
+        .unwrap();
     assert_eq!(history["total"], 3);
     assert_eq!(history["transfers"].as_array().unwrap().len(), 2);
     assert_eq!(history["transfers"][0]["state"], "offered");
