@@ -88,6 +88,12 @@ subprojects { project ->
 			const fontPackage = path.dirname(
 				require.resolve("@expo-google-fonts/dm-sans/package.json"),
 			);
+			const fonts = path.join(c.modRequest.platformProjectRoot, "app/src/main/res/font");
+			fs.mkdirSync(fonts, { recursive: true });
+			fs.copyFileSync(
+				path.join(fontPackage, "400Regular/DMSans_400Regular.ttf"),
+				path.join(fonts, "lyra_dm_sans.ttf"),
+			);
 			fs.mkdirSync(licenses, { recursive: true });
 			for (const file of ["LICENSE", "NOTICE", "THIRD_PARTY.md"]) {
 				fs.copyFileSync(path.join(repo, file), path.join(licenses, file));

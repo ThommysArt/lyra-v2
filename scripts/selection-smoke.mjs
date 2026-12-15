@@ -1,4 +1,6 @@
 import { _electron as electron, expect } from "@playwright/test";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,7 +9,7 @@ import { EngineProcess, until } from "./engine-process.mjs";
 const root = await mkdtemp(join(tmpdir(), "lyra-content-ui-"));
 const env = {
 	...process.env,
-	LYRA_TEST_DATA_DIR: join(root, "profile"),
+	LYRA_TEST_DATA_DIR: join(root, "profile", "Lyra"),
 	XDG_CONFIG_HOME: join(root, "profile"),
 	LYRA_LISTEN_PORT: "0",
 };
@@ -54,6 +56,97 @@ try {
 	const destination = page.getByRole("combobox", {
 		name: "Destination device",
 	});
+	if (process.platform === "linux") {
+		const cli = (...args) =>
+			promisify(execFile)(resolve("scripts/lyra-cli"), args, {
+				env,
+				timeout: 30000,
+			});
+		const id = peer.initial.device.id;
+		assert.ok((await cli("devices")).stdout.includes(id));
+		const samples = ["Example report.docx", "Example copy.txt"].map((name) =>
+			join(root, name),
+		);
+		for (const file of samples) await writeFile(file, "Generated test content");
+		await assert.rejects(cli("send", "--to", "unknown", ...samples), {
+			code: 3,
+		});
+		await assert.rejects(cli("send", "--to", id, ...samples, root), {
+			code: 2,
+		});
+		if (packagedExecutable) {
+			const actionEnv = { ...env, XDG_DATA_HOME: join(root, "data") };
+			const launcher = join(root, "test launcher");
+			await writeFile(
+				launcher,
+				'#!/bin/sh\nexec "$LYRA_DESKTOP_EXECUTABLE" --no-sandbox "$@"\n',
+				{ mode: 0o755 },
+			);
+			await promisify(execFile)(
+				"bash",
+				["scripts/install-nautilus-action.sh", launcher],
+				{ env: actionEnv },
+			);
+			await promisify(execFile)(
+				join(actionEnv.XDG_DATA_HOME, "nautilus/scripts/Send with Lyra"),
+				["Example report.docx", samples[1]],
+				{ cwd: root, env: actionEnv, timeout: 15000 },
+			);
+			await expect(
+				page.getByRole("button", { name: "Remove", exact: true }),
+			).toHaveCount(2);
+			report.cases.push(
+				"Nautilus action forwards relative and absolute paths to the running app",
+			);
+		}
+		const session = await page.context().newCDPSession(page);
+		for (const type of ["dragEnter", "dragOver", "drop"]) {
+			await session.send("Input.dispatchDragEvent", {
+				type,
+				x: 400,
+				y: 350,
+				data: { items: [], files: samples, dragOperationsMask: 1 },
+			});
+		}
+		await expect(
+			page.getByRole("button", { name: "Remove", exact: true }),
+		).toHaveCount(2);
+		assert.equal(
+			(await peer.command({ action: "snapshot" })).transfers.length,
+			0,
+		);
+		for (let index = 0; index < samples.length; index++)
+			await page
+				.getByRole("button", { name: "Remove", exact: true })
+				.first()
+				.click();
+		const result = await cli("send", "--to", id, ...samples);
+		assert.equal(result.stdout.match(/ complete /g)?.length, 2);
+		const received = (await peer.command({ action: "snapshot" })).transfers;
+		assert.equal(received.length, 2);
+		for (const item of received)
+			assert.equal(
+				await readFile(item.destination, "utf8"),
+				"Generated test content",
+			);
+		await peer.command({ action: "setAutoAccept", enabled: false });
+		const declined = assert.rejects(cli("send", "--to", id, samples[0]), {
+			code: 4,
+		});
+		const offer = await until(
+			() => peer.command({ action: "snapshot" }),
+			(s) => s.transfers.some((t) => t.state === "offered"),
+		);
+		await peer.command({
+			action: "cancel",
+			id: offer.transfers.find((t) => t.state === "offered").id,
+		});
+		await declined;
+		await peer.command({ action: "setAutoAccept", enabled: true });
+		report.cases.push(
+			"Multi-file drop requires Send, CLI validates peer, transfers both files and reports rejection",
+		);
+	}
 	await destination.click();
 	await page.getByRole("option", { name: "Test phone", exact: true }).click();
 	// Mock the clipboard APIs only inside this isolated Electron process, leaving the user's clipboard untouched.

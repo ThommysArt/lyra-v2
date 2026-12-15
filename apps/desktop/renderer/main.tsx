@@ -258,6 +258,8 @@ function App() {
 				if (live) setError(String(e));
 			}
 		};
+		const dropError = () => setError("Drop local files only. Use Folder to send a directory.");
+		window.addEventListener("lyra-drop-error", dropError);
 		const stopWatchingFiles = window.lyra.onSharedFiles(takeSharedFiles);
 		void takeSharedFiles();
 		void window.lyra.settings().then((s) => setLogin(s.startAtLogin));
@@ -267,6 +269,7 @@ function App() {
 			live = false;
 			clearInterval(timer);
 			stopWatchingFiles();
+			window.removeEventListener("lyra-drop-error", dropError);
 			void controller.stop();
 			viewer.current?.close();
 		};
@@ -320,9 +323,10 @@ function App() {
   for(const path of pending){await command({action:"send",peerId:selected,path});setFiles(v=>v.filter(f=>f!==path));}
   setEditingText(false);setTab("transfers");
  });
- const composer=!!peers.length&&<section className="send-area">
+ const composer=(!!peers.length || !!files.length)&&<section className="send-area">
   <div className="selection-composer">
    <h2>New transfer</h2>
+   <p>{peers.some(p=>p.confirmed) ? "Drop files here, then choose a device and press Send." : "Pair a device to send these files."}</p>
    <div className="actions">
     {(["file","media","folder","app"] as const).map(kind=><UiButton key={kind} disabled={busy} onClick={()=>run(async()=>addItems(await window.lyra.pickContent(kind)))}>{kind==="file"?"Choose files":kind==="app"?"App package":kind[0].toUpperCase()+kind.slice(1)}</UiButton>)}
     <UiButton disabled={busy} onClick={()=>run(async()=>{const clip=await window.lyra.pasteContent();addItems(clip.files);if(clip.text){setTextDraft(v=>v?v+"\n"+clip.text:clip.text);setEditingText(true)}else if(!clip.files.length)throw new Error("The clipboard is empty");})}>Paste</UiButton>
@@ -340,6 +344,7 @@ function App() {
 
 	return (
 		<div className="app-shell">
+			<div className="drop-target">Drop files to add to your transfer</div>
 			<Chrome />
    <Dialog open={receivedText!==null} onOpenChange={open=>{if(!open)setReceivedText(null)}}><DialogContent><DialogHeader><DialogTitle>Received text</DialogTitle></DialogHeader><Textarea aria-label="Received text" value={receivedText??""} readOnly rows={10}/><UiButton onClick={()=>run(()=>window.lyra.copyText(receivedText??""))}>Copy text</UiButton></DialogContent></Dialog>
 			<aside>

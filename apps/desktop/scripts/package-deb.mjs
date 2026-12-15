@@ -24,7 +24,7 @@ Section: net
 Priority: optional
 Architecture: amd64
 Maintainer: Lyra contributors <noreply@localhost>
-Depends: libgtk-3-0, libnss3, libxss1, libasound2t64 | libasound2, libgbm1, libatk1.0-0, libatk-bridge2.0-0, libdrm2, libxkbcommon0, libatspi2.0-0
+Depends: python3, libgtk-3-0, libnss3, libxss1, libasound2t64 | libasound2, libgbm1, libatk1.0-0, libatk-bridge2.0-0, libdrm2, libxkbcommon0, libatspi2.0-0
 Description: Paired local file transfer and view-only screen sharing
  Lyra connects desktop and Android devices over a local network.
 `,
@@ -42,6 +42,25 @@ Icon=lyra
 Terminal=false
 Categories=Network;FileTransfer;
 StartupWMClass=lyra
+`,
+	);
+	const bin = join(staging, "usr/bin");
+	await mkdir(bin, { recursive: true });
+	await cp(resolve("../../scripts/lyra-cli"), join(bin, "lyra-cli"));
+	await cp(
+		resolve("../../scripts/install-nautilus-action.sh"),
+		join(staging, "opt/lyra/install-nautilus-action.sh"),
+	);
+	await writeFile(
+		join(applications, "lyra-send.desktop"),
+		`[Desktop Entry]
+Type=Application
+Name=Send with Lyra
+NoDisplay=true
+Icon=lyra
+Exec=/opt/lyra/lyra -- %F
+MimeType=application/octet-stream;
+Terminal=false
 `,
 	);
 	const icons = join(staging, "usr/share/icons/hicolor/scalable/apps");

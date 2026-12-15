@@ -35,6 +35,23 @@ class EngineInteropTest {
    assertNotNull("Pairing did not complete",peerId)
    NativeBridge.call("setAutoAccept","enabled" to true)
    val source=File(context.filesDir,"interop-source.bin");source.outputStream().use{out->val block=ByteArray(1024*1024){(it%251).toByte()};repeat(20){out.write(block)}}
+   // The test host holds the first offer so a fast emulator cannot skip the notification.
+   val probe = NativeBridge.call("send", "peerId" to peerId!!, "path" to source.absolutePath,
+    "name" to "notification-probe.bin").getString("id")
+   val manager = context.getSystemService(android.app.NotificationManager::class.java)
+   val cancel = (0..100).firstNotNullOfOrNull {
+    Thread.sleep(100)
+    manager.activeNotifications.firstOrNull {
+     it.id == 1 && it.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() == "notification-probe.bin"
+       && it.notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.startsWith("Waiting for approval") == true
+    }?.notification?.actions?.firstOrNull { it.title == "Cancel transfer" }
+   }
+   assertNotNull("Missing ongoing send and cancel action", cancel)
+   cancel!!.actionIntent.send()
+   assertTrue("Cancel did not reach the engine", (0..100).any {
+    Thread.sleep(100)
+    NativeBridge.call("transferDetails", "id" to probe).getString("state") == "cancelled"
+   })
    val transfer=NativeBridge.call("send","peerId" to peerId!!,"path" to source.absolutePath,"name" to "android-20mb.bin");val transferId=transfer.getString("id")
    var completed=false
    for(i in 0..1200){val items=NativeBridge.call("snapshot").getJSONArray("transfers");for(j in 0 until items.length()){val t=items.getJSONObject(j);if(t.getString("id")==transferId){if(t.getString("state")=="paused")fail(t.optString("error"));if(t.getString("state")=="complete")completed=true}};if(completed)break;Thread.sleep(100)}

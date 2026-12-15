@@ -91,8 +91,38 @@ class LyraEngineModule:Module(){
   AsyncFunction("startScreenAsync"){target:String,promise:Promise->val context=appContext.reactContext!!;val prefs=context.getSharedPreferences("lyra-capture",0);val value=JSONObject(target).put("captureAudio",prefs.getBoolean("audio",true)).put("quality",prefs.getString("quality","responsive"));NativeCapture.request(context,appContext.currentActivity,value.toString(),promise)}
   AsyncFunction("stopScreenAsync"){sessionId:String->NativeCapture.cancel(appContext.reactContext!!,sessionId);Unit}
   AsyncFunction("screenStatusAsync"){NativeCapture.status()}
+  AsyncFunction("notificationOptionsAsync") { value: String ->
+   val context = appContext.reactContext!!
+   val prefs = context.getSharedPreferences("lyra", 0)
+   val options = JSONObject(value)
+   val manager = context.getSystemService(android.app.NotificationManager::class.java)
+   val keys = listOf("progress", "completion", "promote")
+   val result = JSONObject()
+   for (key in keys) {
+    if (options.has(key)) prefs.edit().putBoolean(key, options.getBoolean(key)).apply()
+    result.put(key, prefs.getBoolean(key, key != "promote"))
+   }
+   result.put("allowed", manager.areNotificationsEnabled())
+    .put("supported", Build.VERSION.SDK_INT >= 36)
+    .put("promotionAllowed", Build.VERSION.SDK_INT >= 36 && manager.canPostPromotedNotifications())
+    .toString()
+  }
+  AsyncFunction("notificationSettingsAsync") { promotion: Boolean ->
+   val context = appContext.reactContext!!
+   val settings = android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
+   val intent = Intent(if (promotion && Build.VERSION.SDK_INT >= 36)
+    android.provider.Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS else settings)
+    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+   try { context.startActivity(intent) }
+   catch (_: ActivityNotFoundException) { context.startActivity(intent.setAction(settings)) }
+  }
+  AsyncFunction("requestNotificationsAsync"){promise:Promise->
+   if(Build.VERSION.SDK_INT>=33) Permissions.askForPermissionsWithPermissionsManager(appContext.permissions,promise,Manifest.permission.POST_NOTIFICATIONS)
+   else promise.resolve(mapOf("granted" to true))
+  }
   AsyncFunction("requestPermissionsAsync"){promise:Promise->
-   val required=mutableListOf<String>();if(Build.VERSION.SDK_INT>=33)required.add(Manifest.permission.POST_NOTIFICATIONS);if(Build.VERSION.SDK_INT>=37)required.add("android.permission.ACCESS_LOCAL_NETWORK")
+   val required=mutableListOf<String>();if(Build.VERSION.SDK_INT>=37)required.add("android.permission.ACCESS_LOCAL_NETWORK")
    if(required.isEmpty())promise.resolve(mapOf("granted" to true))else Permissions.askForPermissionsWithPermissionsManager(appContext.permissions,promise,*required.toTypedArray())
   }
   AsyncFunction("startAsync") {

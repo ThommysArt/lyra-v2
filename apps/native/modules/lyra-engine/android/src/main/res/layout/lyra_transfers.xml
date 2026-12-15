@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/transfer_card" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:orientation="vertical"
+    android:gravity="center_vertical" android:padding="14dp"
+    android:background="@color/lyra_widget_bg">
+    <TextView android:fontFamily="@font/lyra_dm_sans" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="Lyra · Transfers" android:textColor="@color/lyra_widget_fg" android:textStyle="bold" />
+    <TextView android:fontFamily="@font/lyra_dm_sans" android:id="@+id/transfer_status" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="Open transfers"
+        android:textColor="@color/lyra_widget_fg" android:singleLine="true" android:ellipsize="end" />
+    <ProgressBar android:id="@+id/transfer_progress" android:layout_width="match_parent"
+        android:layout_height="wrap_content" style="@android:style/Widget.ProgressBar.Horizontal"
+        android:visibility="gone" />
+</LinearLayout>

@@ -22,7 +22,7 @@ const host = new EngineProcess({
 	host: "10.0.2.2",
 });
 const initial = await host.ready;
-await host.command({ action: "setAutoAccept", enabled: true });
+await host.command({ action: "setAutoAccept", enabled: false });
 execFileSync(adb, [...args, "forward", "tcp:53331", "tcp:53328"]);
 let instrumentation;
 let fail;
@@ -111,7 +111,26 @@ try {
 		() => host.command({ action: "snapshot" }),
 		(s) => s.peers.some((p) => p.confirmed),
 	);
-	await host.command({ action: "setAutoAccept", enabled: true });
+	await until(
+		() => host.command({ action: "snapshot" }),
+		(s) =>
+			s.transfers.some(
+				(t) => t.name === "notification-probe.bin" && t.state === "cancelled",
+			),
+		{ timeout: 30000 },
+	);
+	const offered = await until(
+		() => host.command({ action: "snapshot" }),
+		(s) =>
+			s.transfers.some(
+				(t) => t.name === "android-20mb.bin" && t.state === "offered",
+			),
+		{ timeout: 30000 },
+	);
+	await host.command({
+		action: "acceptTransfer",
+		id: offered.transfers.find((t) => t.name === "android-20mb.bin").id,
+	});
 	const source = join(root, "host-source.bin");
 	const bytes = randomBytes(20 * 1024 * 1024);
 	await writeFile(source, bytes);

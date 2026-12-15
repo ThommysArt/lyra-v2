@@ -161,10 +161,19 @@ await writeFile(
 	{ mode: 0o755 },
 );
 await chmod(wrapper, 0o755);
+const cli = join(dirname(wrapper), "lyra-cli");
+await copyFile(join(root, "scripts/lyra-cli"), cli);
+await chmod(cli, 0o755);
+const action = spawnSync(
+	"bash",
+	[join(root, "scripts/install-nautilus-action.sh"), wrapper],
+	{ stdio: "inherit" },
+);
+if (action.status !== 0) throw Error("Could not register Send with Lyra");
 await mkdir(dirname(existingDesktop), { recursive: true });
 await writeFile(
 	existingDesktop,
-	`[Desktop Entry]\nType=Application\nName=Lyra\nComment=Files and screens between your paired devices\nIcon=lyra\nExec="${wrapper}" %U\nTerminal=false\nCategories=Network;FileTransfer;\nStartupWMClass=lyra\nStartupNotify=true\nX-Lyra-Release=${label}\n`,
+	`[Desktop Entry]\nType=Application\nName=Lyra\nComment=Files and screens between your paired devices\nIcon=lyra\nExec="${wrapper}" %F\nTerminal=false\nCategories=Network;FileTransfer;\nStartupWMClass=lyra\nStartupNotify=true\nX-Lyra-Release=${label}\n`,
 );
 // Keep the existing pinned launcher, and hide the duplicate system menu entry.
 await writeFile(
