@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Command-line client for the running Linux desktop."""
+import argparse
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("devices", help="List confirmed peers and discovery status")
+    send = commands.add_parser("send", help="Send files and wait for completion")
+    send.add_argument("--to", required=True, metavar="DEVICE_ID")
+    send.add_argument("files", nargs="+")
+    args = parser.parse_args()
+    request = {"action": args.action}
+    if args.action == "send":
+        for file in args.files:
+            if not os.path.isfile(file) or not os.access(file, os.R_OK):
+                parser.error(f"Not a readable regular file: {file}")
+        request.update(peerId=args.to, files=[os.path.abspath(f) for f in args.files])
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    with socket.socket(socket.AF_UNIX) as client:
+        client.connect(str(config / "Lyra/cli/control.sock"))
+        client.sendall((json.dumps(request) + "\n").encode())
+        for line in client.makefile(encoding="utf-8"):
+            reply = json.loads(line)
+            if "code" in reply:
+                return reply["code"]
+            # A paired device name or a filename may contain terminal controls.
+            message = "".join(c if c.isprintable() or c == "\t" else "?" for c in reply["message"])
+            print(message, flush=True)
+    raise ConnectionError("Desktop disconnected")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit("Stopped monitoring. Check Transfers in Lyra.")
+    except OSError as error:
+        sys.exit(f"{error}. Start Lyra and check Transfers before retrying.")

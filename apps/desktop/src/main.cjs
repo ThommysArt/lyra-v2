@@ -79,15 +79,17 @@ function addresses() {
 		)
 		.map((a) => a.address);
 }
-function sharedArgs(args) {
-	const files = args.filter(
-		(a) => !a.startsWith("-") && fs.existsSync(a) && fs.statSync(a).isFile(),
-	);
+function sharedArgs(args, cwd = process.cwd()) {
+	const files = args.filter(a => !a.startsWith("-")).map(a => path.resolve(cwd, a))
+		.filter(file => {
+			try { return fs.statSync(file).isFile(); }
+			catch { return false; }
+		});
 	files.forEach((file) => approvedFiles.add(file));
 	return files;
 }
-app.on("second-instance", (_, args) => {
-	const files = sharedArgs(args.slice(1));
+app.on("second-instance", (_, args, cwd) => {
+	const files = sharedArgs(args.slice(app.isPackaged ? 1 : 2), cwd);
 	pendingFiles.push(...files);
 	if (files.length || !args.includes("--hidden")) openWindow();
 	if (files.length) window?.webContents.send("lyra:shared-files-ready");
@@ -648,6 +650,14 @@ ipcMain.handle("lyra:files", async (event) => {
 	files.forEach((file) => approvedFiles.add(file));
 	return files;
 });
+ipcMain.on("lyra:drop", (event, paths) => {
+	checkSender(event);
+	const files = sharedArgs(paths);
+	pendingFiles.push(...files);
+	event.sender.send("lyra:shared-files-ready");
+	if (files.length !== paths.length || !files.length)
+		event.sender.send("lyra:drop-error");
+});
 ipcMain.handle("lyra:shared-files", (event) => {
 	checkSender(event);
 	const files = pendingFiles;
@@ -797,6 +807,10 @@ app
 		Menu.setApplicationMenu(null);
 		pendingFiles.push(...sharedArgs(process.argv.slice(app.isPackaged ? 1 : 2)));
 		startEngine();
+		if (process.platform === "linux") {
+			try { require("./cli.cjs").listen(app.getPath("userData"), command); }
+			catch (error) { console.error("Lyra CLI:", error.message); }
+		}
 		if (!process.argv.includes("--hidden") || pendingFiles.length) openWindow();
 		const discoverUsb = async () => {
 			if (quit) return;

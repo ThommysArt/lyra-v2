@@ -3,7 +3,7 @@ import { Text } from "../../features/text";
 import Constants from "expo-constants";
 import { useState, useEffect } from "react";
 import { useRouter } from "expo-router";
-import { View, Pressable, Alert, TextInput } from "react-native";
+import { AppState, Platform, View, Pressable, Alert, TextInput } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import Native from "../../modules/lyra-engine";
 import { useLyra } from "../../features/lyra";
@@ -16,6 +16,40 @@ import {
 	useTheme,
 } from "../../features/ui";
 import { MyCode } from "../../features/pairing";
+function TransferAlerts() {
+	const { s } = useTheme();
+	const { run } = useLyra();
+	const [options, setOptions] = useState<Record<string, boolean>>({});
+	const update = async (value = {}) => {
+		setOptions(JSON.parse(await Native.notificationOptionsAsync(JSON.stringify(value))));
+	};
+	useEffect(() => {
+		void update().catch(() => {});
+		const sub = AppState.addEventListener("change", state => {
+			if (state === "active") void update().catch(() => {});
+		});
+		return () => sub.remove();
+	}, []);
+	return <>
+		<Text style={s.label}>TRANSFER NOTIFICATIONS</Text>
+		{[
+			["progress", "Show transfer progress"],
+			["completion", "Completion alerts"],
+			...(options.supported && options.progress ? [["promote", "Live updates for sends"]] : []),
+		].map(([key, label]) => (
+			<View style={s.row} key={key}>
+				<Text style={s.body}>{label}</Text>
+				<Switch label={label} value={!!options[key]} onValueChange={enabled => run(() => update({[key]: enabled}))}/>
+			</View>
+		))}
+		{options.allowed === false && <Text style={s.small}>Notifications are off in Android. Transfers still work in Lyra.</Text>}
+		{options.progress && options.promote && options.allowed && !options.promotionAllowed &&
+			<Button title="Allow live updates in Android" onPress={() => run(() => Native.notificationSettingsAsync(true))}/>}
+		<Text style={s.small}>Android controls status bar visibility. Add the Lyra transfers widget from your home screen to follow progress.</Text>
+		<Button title="Android notification settings" onPress={() => run(() => Native.notificationSettingsAsync(false))}/>
+	</>;
+}
+
 export default function Settings() {
 	const { s, colors } = useTheme();
 
@@ -40,6 +74,7 @@ export default function Settings() {
             <View style={s.row}><Text style={s.body}>Include permitted app audio</Text><Switch label="Include permitted app audio" value={captureOptions.audio} onValueChange={enabled=>run(async()=>{if(enabled&&!(await Native.requestScreenAudioAsync()).granted)throw new Error("Allow audio recording to capture permitted app playback");setCaptureOptions(JSON.parse(await Native.screenOptionsAsync(JSON.stringify({audio:enabled}))));})}/></View>
             <View style={s.row}><Text style={s.body}>Higher resolution</Text><Switch label="Higher resolution" value={captureOptions.quality==="quality"} onValueChange={enabled=>run(async()=>setCaptureOptions(JSON.parse(await Native.screenOptionsAsync(JSON.stringify({quality:enabled?"quality":"responsive"})))) )}/></View>
             <Text style={s.small}>Changes apply to the next mirror session. Responsive mode limits the long edge to 1280 pixels; higher resolution uses 1920. Audio captures permitted media and games, never the microphone.</Text>
+            {Platform.OS === "android" && <TransferAlerts/>}
             <Text style={s.label}>CONNECTIONS</Text>
 			<View style={s.row}>
 				<View style={{ flex: 1, gap: 6 }}>

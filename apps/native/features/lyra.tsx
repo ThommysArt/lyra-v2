@@ -6,7 +6,7 @@ import React, {
 	useRef,
 	useState,
 } from "react";
-import { AppState, Linking, Dimensions, PixelRatio } from "react-native";
+import { AppState, Platform, Linking, Dimensions, PixelRatio } from "react-native";
 import * as Crypto from "expo-crypto";
 
 import {
@@ -81,6 +81,7 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 	};
 	const start = async () => {
 		await Native.requestPermissionsAsync();
+		if (Platform.OS === "android") await Native.requestNotificationsAsync();
 		await Native.startAsync();
 	};
 	const connect = async (value: string | Device) => {

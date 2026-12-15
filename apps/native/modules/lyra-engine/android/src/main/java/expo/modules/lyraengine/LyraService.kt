@@ -16,6 +16,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class LyraService:Service(){
+ private lateinit var notices: TransferNotifications
  private val worker=Executors.newSingleThreadScheduledExecutor()
  private var multicast:WifiManager.MulticastLock?=null
  private var connectivity:ConnectivityManager?=null
@@ -32,6 +33,8 @@ class LyraService:Service(){
   val open=packageManager.getLaunchIntentForPackage(packageName)!!;val pending=PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   val notification=Notification.Builder(this,"lyra").setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("Lyra is available").setContentText("Ready for your paired devices").setContentIntent(pending).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",PendingIntent.getService(this,1,Intent(this,LyraService::class.java).setAction("stop"),PendingIntent.FLAG_IMMUTABLE)).build()).build()
   if(Build.VERSION.SDK_INT>=29)startForeground(1,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)else startForeground(1,notification)
+  notices = TransferNotifications(this, notification)
+  TransferWidget.update(this, null)
   try{multicast=(applicationContext.getSystemService(WIFI_SERVICE)as WifiManager).createMulticastLock("Lyra discovery").apply{setReferenceCounted(false);acquire()}}catch(_:Exception){}
   getSharedPreferences("lyra",0).edit().putBoolean("enabled",true).apply()
   worker.execute{try{
@@ -52,7 +55,19 @@ class LyraService:Service(){
   }
   return networks.flatMap{manager.getLinkProperties(it)?.linkAddresses?:emptyList()}.firstOrNull{it.address is java.net.Inet4Address&&!it.address.isLoopbackAddress}?.address?.hostAddress?:"127.0.0.1"
  }
- override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{if(intent?.action=="stop"){getSharedPreferences("lyra",0).edit().putBoolean("enabled",false).apply();stopSelf();return START_NOT_STICKY};return START_STICKY}
+ override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
+  if (intent?.action == "cancel-transfer") {
+   val id = intent.data?.schemeSpecificPart ?: return START_NOT_STICKY
+   worker.execute {
+    runCatching {
+     val transfer = NativeBridge.call("transferDetails", "id" to id)
+     if (transfer.optString("state") in listOf("sending","receiving","offering","accepted","queued"))
+      NativeBridge.call("cancel", "id" to id)
+    }
+   }
+   return START_STICKY
+  }
+  if(intent?.action=="stop"){getSharedPreferences("lyra",0).edit().putBoolean("enabled",false).apply();stopSelf();return START_NOT_STICKY};return START_STICKY}
  private fun poll(open:PendingIntent){
   val published = getSharedPreferences("lyra-published",0).all.keys
   val sources = getSharedPreferences("lyra-sources",0).all.keys
@@ -63,10 +78,45 @@ class LyraService:Service(){
   if (instance != engineInstance) lastEvent = 0
   engineInstance = instance
   OpenSources.releaseFinished(this,snapshot);PlaybackSources.release(snapshot);val playback=snapshot.optJSONArray("playback");val incoming=mutableSetOf<String>();if(playback!=null)for(i in 0 until playback.length()){val session=playback.getJSONObject(i);if(session.optString("status")=="incoming"){val id=session.getString("id");incoming.add(id);if(playbackNotices.add(id)){getSystemService(NotificationManager::class.java).notify(id.hashCode(),Notification.Builder(this,"lyra-events").setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("Playback request").setContentText(session.optString("title","Open Lyra to review")).setContentIntent(open).setAutoCancel(true).build())}}};playbackNotices.retainAll(incoming);val transfers=snapshot.getJSONArray("transfers")
+  runCatching { notices.refresh(transfers) }
   for(i in 0 until transfers.length()){val t=transfers.getJSONObject(i);if(t.optString("state")=="finalizing"){try{val uri=publish(t);NativeBridge.call("finalizeReceive","id" to t.getString("id"),"destination" to uri);clearPublished(t.getString("id"))}catch(e:Exception){NativeBridge.call("finalizeReceive","id" to t.getString("id"),"error" to (e.message?:"Cannot save to Downloads"))}}}
   // Finish cleanup if the process stopped after the engine saved its acknowledgement.
   for(i in 0 until transfers.length()){val t=transfers.getJSONObject(i);if(t.optString("state")=="complete"&&t.optString("direction")=="receive")clearPublished(t.getString("id"))}
-  val events=snapshot.getJSONArray("events");for(i in 0 until events.length()){val event=events.getJSONObject(i);val seq=event.getLong("seq");if(seq<=lastEvent)continue;lastEvent=seq;val kind=event.getString("kind");if(kind in listOf("pairRequest","transferOffer","transferComplete") || (kind=="signal" && event.getJSONObject("data").optJSONObject("message")?.optString("type") in listOf("share-request","view-request"))){val data=event.getJSONObject("data");getSystemService(NotificationManager::class.java).notify(seq.toInt()+10,Notification.Builder(this,"lyra-events").setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(when(kind){"pairRequest"->"Pairing request";"transferOffer"->"Incoming file";"signal"->"Screen-sharing request";else->"Transfer complete"}).setContentText(data.optString("name",data.optJSONObject("device")?.optString("name")?:"Open Lyra to review")).setContentIntent(open).setAutoCancel(true).build())}}
+  val events = snapshot.getJSONArray("events")
+  val manager = getSystemService(NotificationManager::class.java)
+  val prefs = getSharedPreferences("lyra", 0)
+  for (i in 0 until events.length()) {
+   val event = events.getJSONObject(i)
+   val seq = event.getLong("seq")
+   if (seq <= lastEvent) continue
+   lastEvent = seq
+   if (!manager.areNotificationsEnabled()) continue
+   val kind = event.getString("kind")
+   val data = event.getJSONObject("data")
+   val title = when (kind) {
+    "pairRequest" -> "Pairing request"
+    "transferOffer" -> {
+     // Skip auto-accepted offers and offers that have already been resolved.
+     if ((0 until transfers.length()).none {
+       val item = transfers.getJSONObject(it)
+       item.optString("id") == data.optString("id") && item.optString("state") == "offered"
+     }) continue
+     "Incoming file"
+    }
+    "transferComplete" -> if (prefs.getBoolean("completion", true)) "Transfer complete" else continue
+    "signal" -> if (data.optJSONObject("message")?.optString("type") in listOf("share-request","view-request"))
+     "Screen-sharing request" else continue
+    else -> continue
+   }
+   val sending = data.optString("direction") == "send"
+   val notice = Notification.Builder(this,"lyra-events")
+    .setSmallIcon(if (sending) android.R.drawable.stat_sys_upload else android.R.drawable.stat_sys_download)
+    .setContentTitle(title)
+    .setContentText(data.optString("name",data.optJSONObject("device")?.optString("name") ?: "Open Lyra to review"))
+    .setContentIntent(if (kind.startsWith("transfer")) transfersIntent(this) else open)
+    .setAutoCancel(true).build()
+   manager.notify(seq.toInt()+10, notice)
+  }
  }
  private fun clearPublished(id:String) {
   val prefs=getSharedPreferences("lyra-published",0)
@@ -116,6 +166,6 @@ class LyraService:Service(){
   }catch(e:Exception){if(media)contentResolver.delete(uri,null,null)else DocumentsContract.deleteDocument(contentResolver,uri);prefs.edit().remove(id).commit();throw e}
  }
 
- override fun onDestroy(){AccessoryBridge.stop();running=false;worker.shutdownNow();try{networkCallback?.let{connectivity?.unregisterNetworkCallback(it)}}catch(_:Exception){};try{multicast?.release()}catch(_:Exception){};NativeBridge.stop();super.onDestroy()}
+ override fun onDestroy(){AccessoryBridge.stop();running=false;worker.shutdownNow();TransferWidget.update(this,null);try{networkCallback?.let{connectivity?.unregisterNetworkCallback(it)}}catch(_:Exception){};try{multicast?.release()}catch(_:Exception){};NativeBridge.stop();super.onDestroy()}
 }
 class LyraBoot:BroadcastReceiver(){override fun onReceive(context:Context,intent:Intent){if(context.getSharedPreferences("lyra",0).getBoolean("enabled",false)){try{LyraService.start(context)}catch(_:Exception){}}}}

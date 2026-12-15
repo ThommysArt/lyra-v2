@@ -52,6 +52,7 @@
       "src/main.cjs",
       "src/preload.cjs",
       "src/selection.cjs",
+      "src/cli.cjs",
       "package.json",
       "resources/installer.nsh",
       "resources/**/*",

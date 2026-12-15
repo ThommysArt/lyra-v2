@@ -14,6 +14,9 @@ export default requireNativeModule("LyraEngine") as {
  screenFeedbackAsync(value:string):Promise<void>;
  screenOptionsAsync(value:string):Promise<string>;
  screenStatusAsync(): Promise<string>;
+ notificationOptionsAsync(value:string):Promise<string>;
+ notificationSettingsAsync(promotion:boolean):Promise<void>;
+ requestNotificationsAsync():Promise<{granted:boolean}>;
  requestPermissionsAsync(): Promise<{ granted: boolean }>;
 	startAsync(): Promise<void>;
  pickContentAsync(kind:string):Promise<string>;

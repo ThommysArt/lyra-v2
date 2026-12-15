@@ -380,7 +380,18 @@ impl Engine {
             let mut transfers: Vec<_> = journal
                 .transfers
                 .values()
-                .filter(|t| t.state == "finalizing")
+                .filter(|t| {
+                    matches!(
+                        t.state.as_str(),
+                        "queued"
+                            | "offering"
+                            | "offered"
+                            | "accepted"
+                            | "sending"
+                            | "receiving"
+                            | "finalizing"
+                    )
+                })
                 .collect();
             if let Some(ids) = request["watchTransfers"].as_array() {
                 transfers.extend(
