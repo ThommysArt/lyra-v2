@@ -23,7 +23,7 @@ dependencies {
   implementation('com.google.guava:guava:33.7.2-android') {
    because 'Earlier versions are affected by GHSA-xxph-c9ww-hj94'
   }
-  implementation('commons-io:commons-io:2.14.0') {
+  implementation('commons-io:commons-io:2.22.0') {
    because 'Earlier versions are affected by GHSA-78wr-2p64-hpwj'
   }
  }
