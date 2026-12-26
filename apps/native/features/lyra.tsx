@@ -28,7 +28,7 @@ type ContextValue = {
  composerVisible: boolean;
  closeComposer: () => void;
  shared: SendItem[];
- sendItems: (peerId: string, items: SendItem[]) => Promise<void>;
+ sendItems: (peerId: string, items: SendItem[], bundle?: boolean) => Promise<void>;
 	snapshot?: Snapshot;
 	running: boolean;
 	error: string;
@@ -96,11 +96,12 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
   if (peerId) setSelected(peerId);
   setComposerVisible(true);
  };
- const sendItems = async (peerId: string, items: SendItem[]) => {
-  for (const file of items) {
+ const sendItems = async (peerId: string, items: SendItem[], bundle = false) => {
+  const sources: SendItem[] = bundle ? [JSON.parse(await Native.stageBatchAsync(JSON.stringify(items)))] : items;
+  for (const file of sources) {
    const result = JSON.parse(await Native.sendUriAsync(peerId,file.uri,file.name,file.kind ?? "file"));
    if (result.error) throw new Error(result.error);
-   setShared(previous=>previous.filter(f=>f.uri!==file.uri));
+   setShared(previous=>previous.filter(f=>bundle ? !items.some(i=>i.uri===f.uri) : f.uri!==file.uri));
   }
  };
 	useEffect(() => {
@@ -236,7 +237,7 @@ export function LyraProvider({ children }: { children: React.ReactNode }) {
 			if (s === "active") void refresh();
 		});
 		void refresh();
-		const timer = setInterval(refresh, 500);
+		const timer = setInterval(() => { if (AppState.currentState === "active" || screenStatus !== "idle") void refresh(); }, 500);
 		return () => {
 			live = false;
 			clearInterval(timer);

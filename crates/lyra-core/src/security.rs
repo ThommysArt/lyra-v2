@@ -205,6 +205,11 @@ impl ServerCertVerifier for Pin {
     }
 }
 pub fn client(fp: &str) -> Result<reqwest::Client> {
+    Ok(pinned_client(fp)?
+        .timeout(std::time::Duration::from_secs(30))
+        .build()?)
+}
+pub(crate) fn pinned_client(fp: &str) -> Result<reqwest::ClientBuilder> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let tls = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])?
@@ -217,10 +222,8 @@ pub fn client(fp: &str) -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .use_preconfigured_tls(tls)
         .connect_timeout(std::time::Duration::from_secs(4))
-        .timeout(std::time::Duration::from_secs(30))
         .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?)
+        .redirect(reqwest::redirect::Policy::none()))
 }
 pub fn verification(a: &str, b: &str) -> String {
     let mut v = [a, b];

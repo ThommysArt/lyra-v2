@@ -106,6 +106,7 @@ function App() {
 	const [snapshot, setSnapshot] = useState<Snapshot>();
 	const [error, setError] = useState("");
 	const [selected, setSelected] = useState("");
+	const [bundle,setBundle]=useState(false);
 	const [files, setFiles] = useState<string[]>([]);
  const [fileInfo,setFileInfo]=useState<Record<string,SelectedContent>>({});
  const [textDraft,setTextDraft]=useState("");
@@ -125,6 +126,7 @@ function App() {
 		let timer: ReturnType<typeof setTimeout>;
 		const refresh = async () => {
 			try {
+				if (document.hidden) return;
 				const cursor = historyCursor.current;
 				const next: TransferHistory | null = await window.lyra.command({
 					action: "transferHistory", limit: historyLimit,
@@ -209,11 +211,15 @@ function App() {
 		media.current = controller;
 		let live = true,
 			fetching = false,
+			refreshPending = false,
 			last = 0,
 			instance = "",
 			previous = "";
 		const refresh = async () => {
-			if (fetching) return;
+			if (fetching) {
+				refreshPending = true;
+				return;
+			}
 			fetching = true;
 			try {
 				const { instance: current, events, ...fields }: Omit<Snapshot, "transfers"> & { instance: string } =
@@ -245,6 +251,10 @@ function App() {
 				if (live) setError(String(e));
 			} finally {
 				fetching = false;
+				if (live && refreshPending) {
+					refreshPending = false;
+					void refresh();
+				}
 			}
 		};
 		const takeSharedFiles = async () => {
@@ -264,9 +274,15 @@ function App() {
 		void takeSharedFiles();
 		void window.lyra.settings().then((s) => setLogin(s.startAtLogin));
 		void refresh();
-		const timer = setInterval(refresh, 500);
+		// Hidden windows still handle signaling through the main process watcher.
+		const refreshVisible = () => { if (!document.hidden) void refresh(); };
+		window.addEventListener("lyra-state-changed", refresh);
+		document.addEventListener("visibilitychange", refreshVisible);
+		const timer = setInterval(refreshVisible, 500);
 		return () => {
 			live = false;
+			window.removeEventListener("lyra-state-changed", refresh);
+			document.removeEventListener("visibilitychange", refreshVisible);
 			clearInterval(timer);
 			stopWatchingFiles();
 			window.removeEventListener("lyra-drop-error", dropError);
@@ -320,7 +336,11 @@ function App() {
   if(!selected)throw new Error("Select a device");
   let pending=files;
   if(textDraft.length){const item=await window.lyra.stageText(textDraft);addItems([item]);pending=[...pending,item.path];setTextDraft("");}
-  for(const path of pending){await command({action:"send",peerId:selected,path});setFiles(v=>v.filter(f=>f!==path));}
+  if(bundle && pending.length>1){
+   await command({action:"sendBatch",peerId:selected,paths:pending});
+   setFiles(v=>v.filter(f=>!pending.includes(f)));
+   setBundle(false);
+  }else for(const path of pending){await command({action:"send",peerId:selected,path});setFiles(v=>v.filter(f=>f!==path));}
   setEditingText(false);setTab("transfers");
  });
  const composer=(!!peers.length || !!files.length)&&<section className="send-area">
@@ -334,6 +354,7 @@ function App() {
    </div>
    {editingText&&<Textarea aria-label="Text to send" placeholder="Write or paste text…" value={textDraft} onChange={e=>setTextDraft(e.target.value)} rows={4} disabled={busy}/>}
    {files.map(path=><div key={path} className="selection-row"><span>{fileInfo[path]?.name??path.split(/[\\/]/).at(-1)}{fileInfo[path]?.size!==undefined&&<small> · {bytes(fileInfo[path].size)}</small>}</span><UiButton size="xs" disabled={busy} onClick={()=>setFiles(v=>v.filter(f=>f!==path))}>Remove</UiButton></div>)}
+   {files.length>1&&<label className="setting-row"><span>Send {files.length} files as one ZIP <small>Uses temporary space for a copy</small></span><Switch aria-label="Send as one ZIP" disabled={busy} checked={bundle} onCheckedChange={setBundle}/></label>}
    {files.some(f=>fileInfo[f]?.kind==="folder")&&<p>Folders are sent as ZIP archives.</p>}
   </div>
   <div className="actions">
@@ -559,7 +580,7 @@ function App() {
 										{t.direction === "send" ? "Sent" : "Received"} ·{" "}
 										{bytes(t.offset)} / {bytes(t.size)}
 										{t.channel && ` · ${transferChannels[t.channel]}`}{transferSpeed(t) ? ` · ${transferSpeed(t)}` : ""} ·{" "}
-										{t.state === "finalizing" ? "Saving to Downloads" : t.state}
+										{t.state === "waiting" ? "Waiting for device" : t.state === "finalizing" ? "Saving to Downloads" : t.state}
 									</p>
 									{!["complete", "cancelled"].includes(t.state) && (
 										<Progress value={100*t.offset/(t.size||1)} />
@@ -579,7 +600,8 @@ function App() {
 											Accept
 										</UiButton>
 									)}
-									{t.direction === "send" && t.state === "paused" && (
+									{t.state==="waiting" && <UiButton onClick={()=>run(()=>command({action:"retryNow"}))}>Retry now</UiButton>}
+                                    {t.direction === "send" && t.state === "paused" && (
 										<UiButton
 											onClick={() =>
 												run(() => command({ action: "resume", id: t.id }))
@@ -618,6 +640,7 @@ function App() {
 				)}
 				{tab === "settings" && (
 					<div className="settings-list">
+                        <label className="setting-row"><span>Connect Tailscale when needed<p className="settings-note">For transfers to allowed devices only. Connects your current VPN profile for the whole computer and leaves it connected.</p></span><Switch aria-label="Connect Tailscale when needed" checked={snapshot?.autoTailscale??false} onCheckedChange={enabled=>run(()=>command({action:"setAutoTailscale",enabled}))}/></label>
 						<div className="setting-row">
 							<span>Version</span>
 							<span>{releaseLabel}</span>

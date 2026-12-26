@@ -48,6 +48,10 @@ pub fn validate_address(address: &str) -> Result<()> {
 fn reply(r: Result<Value>) -> (StatusCode, Json<Value>) {
     match r {
         Ok(v) => (StatusCode::OK, Json(v)),
+        Err(e) if e.is::<crate::recovery::Busy>() => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"code":"busy","error":e.to_string()})),
+        ),
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(json!({"error":e.to_string()})),
@@ -139,9 +143,14 @@ async fn dispatch(e: &Arc<Engine>, s: Signed, source: IpAddr) -> Result<Value> {
                 e.temporary_routes.lock().unwrap().remove(&id);
             }
             e.local_routes.lock().unwrap().remove(&id);
+            e.network_changed.notify_waiters();
             Ok(json!({"ok":true}))
         }
-        "playbackOffer" => e.playback_offer(&id, s.body).await,
+        "playbackOffer" => {
+            let result = e.playback_offer(&id, s.body).await;
+            e.transfer_changed.notify_waiters();
+            result
+        }
         "playbackControl" => e.playback_remote_control(&id, &s.body),
         "playbackState" => e.playback_state(&id, &s.body),
         "pairRequest" => {
@@ -286,6 +295,7 @@ async fn dispatch(e: &Arc<Engine>, s: Signed, source: IpAddr) -> Result<Value> {
             }
             drop(j);
             e.save()?;
+            e.release_receive(transfer);
             e.event("transferCancelled", json!({"id":transfer}));
             Ok(json!({"ok":true}))
         }
@@ -358,10 +368,20 @@ async fn chunk(
             {
                 let journal = e.journal.lock().unwrap();
                 let transfer = journal.transfers.get(&id).context("Unknown transfer")?;
+                if !matches!(transfer.state.as_str(), "accepted" | "receiving") {
+                    bail!("Transfer not accepted")
+                }
                 if transfer.peer_id != peer || transfer.direction != "receive" {
                     bail!("Transfer owner mismatch");
                 }
             }
+            if s.body["id"] != id || s.body["offset"] != offset {
+                bail!("Chunk authentication mismatch")
+            }
+            let _slot = e
+                .incoming_chunks
+                .try_acquire()
+                .map_err(|_| crate::recovery::Busy)?;
             e.transfer_started
                 .lock()
                 .unwrap()
@@ -379,7 +399,11 @@ async fn chunk(
             }
             let mut body = Vec::with_capacity(length.unwrap_or(64 * 1024));
             let mut last_sample = None;
-            while let Some(bytes) = stream.next().await {
+            while let Some(bytes) =
+                tokio::time::timeout(std::time::Duration::from_secs(30), stream.next())
+                    .await
+                    .map_err(|_| crate::recovery::Busy)?
+            {
                 let bytes = bytes?;
                 if body.len() + bytes.len() > CHUNK {
                     bail!("Chunk too large");
@@ -545,6 +569,7 @@ pub fn discovery(e: Arc<Engine>, port: u16) -> Result<()> {
                                 }
                             };
                             if changed {
+                                engine.network_changed.notify_waiters();
                                 let _ = engine.save();
                             }
                             break;

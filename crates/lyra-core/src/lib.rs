@@ -3,6 +3,7 @@ mod android;
 mod files;
 pub mod model;
 mod playback;
+mod recovery;
 mod routing;
 mod screen;
 pub mod security;
@@ -45,6 +46,13 @@ pub struct Engine {
     pub sequence: AtomicU64,
     pub replay: Mutex<BTreeMap<String, u64>>,
     pub clients: Mutex<BTreeMap<String, reqwest::Client>>,
+    network_changed: tokio::sync::Notify,
+    overlay_request: Mutex<Option<std::time::Instant>>,
+    incoming_chunks: tokio::sync::Semaphore,
+    route_searches: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    route_failures: Mutex<BTreeMap<(String, String), std::time::Instant>>,
+    probes: tokio::sync::Semaphore,
+    active_sends: Mutex<std::collections::BTreeSet<String>>,
     pub local_routes: Mutex<BTreeMap<String, routing::LocalRoute>>,
     pub receive_activity: Mutex<BTreeMap<String, tokio::time::Instant>>,
     pub transfer_started: Mutex<BTreeMap<String, (u64, std::time::Instant)>>,
@@ -96,7 +104,20 @@ impl Engine {
         let existing = journal_path.exists();
         let mut journal_changed = recovering || !existing;
         let mut journal = if recovering {
-            serde_json::from_slice::<Journal>(&fs::read(&recovery)?)?
+            match serde_json::from_slice::<Journal>(&fs::read(&recovery)?) {
+                Ok(new) => new,
+                Err(_) if existing => {
+                    // A crash mid-write can leave a truncated temporary file.
+                    // Never overwrite either copy until the committed one parses.
+                    let old = serde_json::from_slice::<Journal>(&fs::read(&journal_path)?)?;
+                    fs::rename(
+                        &recovery,
+                        root.join(format!("journal-{}.damaged", uuid::Uuid::new_v4())),
+                    )?;
+                    old
+                }
+                Err(error) => return Err(error.into()),
+            }
         } else if existing {
             serde_json::from_slice::<Journal>(&fs::read(&journal_path)?)?
         } else {
@@ -121,11 +142,19 @@ impl Engine {
                 }
             }
         }
+        let mut interrupted = Vec::new();
+        let downloads = journal.downloads.as_ref().unwrap_or(&config.downloads);
         for t in journal.transfers.values_mut() {
+            if t.direction == "receive" && matches!(t.state.as_str(), "accepted" | "receiving") {
+                storage::restore_prefix(&root, std::path::Path::new(downloads), t)?;
+            }
             if t.direction == "send" && !matches!(t.state.as_str(), "complete" | "cancelled") {
                 const INTERRUPTED: &str =
                     "Transfer interrupted. Resume when the device is available.";
-                if t.state != "paused" || t.error.as_deref() != Some(INTERRUPTED) {
+                if matches!(t.state.as_str(), "sending" | "waiting") && !t.hash.is_empty() {
+                    interrupted.push(t.id.clone());
+                }
+                if t.state != "paused" {
                     t.state = "paused".into();
                     t.error = Some(INTERRUPTED.into());
                     journal_changed = true;
@@ -159,6 +188,13 @@ impl Engine {
             sequence: AtomicU64::new(0),
             replay: Mutex::new(BTreeMap::new()),
             clients: Mutex::new(BTreeMap::new()),
+            network_changed: tokio::sync::Notify::new(),
+            overlay_request: Mutex::new(None),
+            incoming_chunks: tokio::sync::Semaphore::new(8),
+            route_searches: Default::default(),
+            route_failures: Default::default(),
+            probes: tokio::sync::Semaphore::new(12),
+            active_sends: Default::default(),
             local_routes: Mutex::new(BTreeMap::new()),
             transfer_rates: Mutex::new(BTreeMap::new()),
             receive_activity: Mutex::new(BTreeMap::new()),
@@ -189,8 +225,13 @@ impl Engine {
         let e = engine.clone();
         tokio::spawn(async move {
             let mut stop = e.shutdown.subscribe();
+            let mut heartbeats = BTreeMap::new();
             loop {
-                tokio::select! {_=stop.changed()=>break,_=tokio::time::sleep(std::time::Duration::from_secs(3))=>{}}
+                tokio::select! {
+                    _=stop.changed()=>break,
+                    _=e.network_changed.notified()=>{heartbeats.clear();},
+                    _=tokio::time::sleep(std::time::Duration::from_secs(3))=>{}
+                }
                 let notices = e.journal.lock().unwrap().notices.clone();
 
                 let pending: Vec<_> = e
@@ -199,7 +240,7 @@ impl Engine {
                     .unwrap()
                     .pairings
                     .values()
-                    .filter(|p| p.outbound && !p.committed)
+                    .filter(|p| p.outbound && !p.committed && p.expires >= now())
                     .cloned()
                     .collect();
                 let mut work = tokio::task::JoinSet::new();
@@ -219,6 +260,34 @@ impl Engine {
                 }
                 let peers: Vec<_> = e.journal.lock().unwrap().peers.values().cloned().collect();
                 for p in peers {
+                    let next = heartbeats
+                        .entry(p.device.id.clone())
+                        .or_insert((0u64, 0u32));
+                    if now() < next.0 {
+                        continue;
+                    }
+                    let seen = e
+                        .online
+                        .lock()
+                        .unwrap()
+                        .get(&p.device.id)
+                        .copied()
+                        .unwrap_or(0);
+                    if next.0 != 0 && now().saturating_sub(seen) < 40 {
+                        next.0 = seen + 45 + rand::random::<u64>() % 11;
+                        continue;
+                    }
+                    next.1 = if now().saturating_sub(seen) < 75 {
+                        0
+                    } else {
+                        (next.1 + 1).min(7)
+                    };
+                    next.0 = now()
+                        + if next.1 == 0 {
+                            45 + rand::random::<u64>() % 11
+                        } else {
+                            (3u64 << next.1).min(240)
+                        };
                     let e = e.clone();
                     work.spawn(async move {
                         if e.rpc(&p.device, "ping", json!({})).await.is_ok() {
@@ -229,6 +298,14 @@ impl Engine {
                 while work.join_next().await.is_some() {}
             }
         });
+        // The Android host must reopen SAF URIs. Never reuse persisted fd numbers.
+        for id in interrupted {
+            if engine.config.platform == "android" {
+                engine.event("resumeSource", json!({"id":id}));
+            } else if let Err(error) = engine.command(json!({"action":"resume","id":id})).await {
+                engine.transfer_error(&id, &error.to_string());
+            }
+        }
         Ok(engine)
     }
     pub fn stop(&self) {
@@ -251,9 +328,12 @@ impl Engine {
             &PathBuf::from(&self.config.root).join("journal.json"),
             &serde_json::to_vec(&*j)?,
         )?;
+        self.mark_changed();
+        Ok(())
+    }
+    fn mark_changed(&self) {
         self.journal_revision.fetch_add(1, Ordering::Relaxed);
         self.transfer_changed.notify_waiters();
-        Ok(())
     }
     pub fn event(&self, kind: &str, data: Value) {
         let mut events = self.events.lock().unwrap();
@@ -266,6 +346,7 @@ impl Engine {
             kind: kind.into(),
             data,
         });
+        self.transfer_changed.notify_waiters();
     }
 
     fn track_progress(&self, id: &str, offset: u64, sent: u64) {
@@ -384,6 +465,7 @@ impl Engine {
                     matches!(
                         t.state.as_str(),
                         "queued"
+                            | "waiting"
                             | "offering"
                             | "offered"
                             | "accepted"
@@ -427,8 +509,8 @@ impl Engine {
         let invite = self.invite_for(&device);
         let journal = self.journal.lock().unwrap();
         let online = self.online.lock().unwrap();
-        let mut view = json!({"protocol":1,"playback":self.playback_snapshot(),"capabilities":{"playback":1},"device":device,"invite":invite,"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"autoApproveScreen":p.auto_approve_screen,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"filesAccess":!journal.files_disabled.contains(&p.device.id),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<12).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"usbPeers": self.temporary_routes.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
-            "autoAccept":journal.auto_accept,"events":self.events_since(request)});
+        let mut view = json!({"protocol":1,"playback":self.playback_snapshot(),"capabilities":{"playback":1},"device":device,"invite":invite,"peers":journal.peers.values().map(|p|json!({"device":p.device,"confirmed":p.confirmed,"autoApproveScreen":p.auto_approve_screen,"network":journal.peer_networks.get(&p.device.id).cloned().unwrap_or_default(),"filesAccess":!journal.files_disabled.contains(&p.device.id),"online":online.get(&p.device.id).map(|t|now().saturating_sub(*t)<90).unwrap_or(false)})).collect::<Vec<_>>(),"nearby":self.nearby.lock().unwrap().values().collect::<Vec<_>>(),"pairings":journal.pairings.values().filter(|p|!p.committed&&p.expires>now()).map(|p|json!({"id":p.id,"device":p.device,"outbound":p.outbound,"approved":p.approved,"code":security::verification(&self.device.binding(),&p.device.binding())})).collect::<Vec<_>>(),"downloads":journal.downloads.as_ref().unwrap_or(&self.config.downloads),"usbPeers": self.temporary_routes.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
+            "autoTailscale":journal.auto_tailscale,"autoAccept":journal.auto_accept,"events":self.events_since(request)});
         if request.is_null() {
             view["transfers"] = json!(self.transfer_views(journal.transfers.values()));
         } else {
@@ -465,6 +547,11 @@ impl Engine {
         self.revoke_playback(id);
         self.temporary_routes.lock().unwrap().remove(id);
         self.local_routes.lock().unwrap().remove(id);
+        self.route_searches.lock().unwrap().remove(id);
+        self.route_failures
+            .lock()
+            .unwrap()
+            .retain(|(peer, _), _| peer != id);
         let mut j = self.journal.lock().unwrap();
         let existed = j.peers.remove(id).is_some();
         j.peer_sessions.remove(id);
@@ -618,15 +705,25 @@ impl Engine {
                 return Err(error.into());
             }
         };
-        self.confirm_local_route(d, address);
         let status = response.status();
-        let body: Value = response.json().await?;
+        let body: Value = match response.json().await {
+            Ok(body) => body,
+            Err(error) => {
+                self.forget_local_route(&d.id, address);
+                return Err(error.into());
+            }
+        };
+        if status.as_u16() == 503 && body["code"] == "busy" {
+            return Err(recovery::Busy.into());
+        }
         if !status.is_success() {
             bail!(
                 "{}",
                 body["error"].as_str().unwrap_or("Peer rejected request")
             );
         }
+        self.confirm_local_route(d, address);
+        self.online.lock().unwrap().insert(d.id.clone(), now());
         if action == "ping" {
             if let Ok(device) = serde_json::from_value::<Device>(body["device"].clone()) {
                 self.learn_device(&device);
@@ -708,6 +805,9 @@ impl Engine {
                 let peer = self.peer(id)?;
                 if let Some(address) = cmd["address"].as_str() {
                     wire::validate_address(address)?;
+                    if reqwest::Url::parse(address)?.host_str() != Some("127.0.0.1") {
+                        bail!("Tunnel endpoint must be loopback")
+                    }
                     let response = security::client(&peer.fingerprint)?
                         .get(format!("{address}/"))
                         .timeout(std::time::Duration::from_secs(3))
@@ -722,6 +822,7 @@ impl Engine {
                     self.temporary_routes.lock().unwrap().remove(id);
                 }
                 self.local_routes.lock().unwrap().remove(id);
+                self.network_changed.notify_waiters();
                 Ok(json!({"ok":true}))
             }
             "tunnelPeerRoute" => {
@@ -744,7 +845,23 @@ impl Engine {
             "snapshot" => Ok(self.snapshot()),
             "dashboard" => Ok(self.dashboard(&cmd)),
             "transferHistory" => Ok(self.transfer_history(&cmd)),
-            "backgroundSnapshot" => Ok(self.background_snapshot(&cmd)),
+            "backgroundSnapshot" => {
+                let changed = self.transfer_changed.notified();
+                let mut stop = self.shutdown.subscribe();
+                let ms = cmd["waitMs"].as_u64().unwrap_or(0).min(20000);
+                if ms != 0
+                    && cmd["instance"] == self.instance
+                    && cmd["revision"] == self.journal_revision.load(Ordering::Relaxed)
+                    && cmd["afterEvent"] == self.sequence.load(Ordering::Relaxed)
+                {
+                    tokio::select! {
+                        _=changed=>{},
+                        _=stop.changed()=>bail!("Background availability was stopped"),
+                        _=tokio::time::sleep(std::time::Duration::from_millis(ms))=>{},
+                    }
+                }
+                Ok(self.background_snapshot(&cmd))
+            }
             "playbackSnapshot" => Ok(json!(self.playback_snapshot())),
             "transferDetails" => {
                 let journal = self.journal.lock().unwrap();
@@ -795,6 +912,7 @@ impl Engine {
                 );
                 self.online.lock().unwrap().remove(id);
                 self.local_routes.lock().unwrap().remove(id);
+                self.network_changed.notify_waiters();
                 self.screen_relays
                     .lock()
                     .unwrap()
@@ -833,7 +951,6 @@ impl Engine {
                 let id = cmd["peerId"].as_str().context("Missing device")?;
                 let address = cmd["address"].as_str().context("Missing address")?;
                 wire::validate_address(address)?;
-                self.local_routes.lock().unwrap().remove(id);
                 {
                     let mut j = self.journal.lock().unwrap();
                     let known =
@@ -848,6 +965,9 @@ impl Engine {
                         p.device.address = address.into();
                     }
                 }
+                // Publish the new endpoint before waking route selection.
+                self.local_routes.lock().unwrap().remove(id);
+                self.network_changed.notify_waiters();
                 self.save()?;
                 Ok(json!({"ok":true}))
             }
@@ -857,6 +977,10 @@ impl Engine {
                 let address = format!("https://{}:{}", host, old.port().context("Missing port")?);
                 wire::validate_address(&address)?;
                 *self.address.lock().unwrap() = address;
+                *self.endpoint_cache.lock().unwrap() = None;
+                self.local_routes.lock().unwrap().clear();
+                self.route_failures.lock().unwrap().clear();
+                self.network_changed.notify_waiters();
                 Ok(json!({"ok":true}))
             }
             "finalizeReceive" => {
@@ -882,6 +1006,9 @@ impl Engine {
                     }
                 }
                 self.save()?;
+                if !cmd["error"].is_string() {
+                    self.release_receive(id);
+                }
                 self.event(
                     if cmd["error"].is_string() {
                         "transferError"
@@ -1004,6 +1131,14 @@ impl Engine {
                 self.save()?;
                 Ok(json!({"ok":true}))
             }
+            "setAutoTailscale" => {
+                let enabled = cmd["enabled"]
+                    .as_bool()
+                    .context("Missing connection setting")?;
+                self.journal.lock().unwrap().auto_tailscale = enabled;
+                self.save()?;
+                Ok(json!({"ok":true}))
+            }
             "setAutoAccept" => {
                 self.journal.lock().unwrap().auto_accept = cmd["enabled"] == true;
                 self.save()?;
@@ -1027,9 +1162,60 @@ impl Engine {
                     .as_str()
                     .map(str::to_string)
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                if let Some(t) = self.journal.lock().unwrap().transfers.get_mut(&id) {
-                    t.state = "queued".into();
-                    t.error = None;
+                uuid::Uuid::parse_str(&id)?;
+                {
+                    let mut active = self.active_sends.lock().unwrap();
+                    if active.len() >= 256 {
+                        bail!("Send queue full. Wait for a transfer to finish.")
+                    }
+                    if active.contains(&id) {
+                        bail!("Transfer already active")
+                    }
+                    let mut j = self.journal.lock().unwrap();
+                    if !j
+                        .peers
+                        .get(&peer.id)
+                        .is_some_and(|p| p.confirmed && p.device.binding() == peer.binding())
+                    {
+                        bail!("Pairing required")
+                    }
+                    if let Some(t) = j.transfers.get_mut(&id) {
+                        if t.direction != "send" || t.peer_id != peer.id || t.state != "paused" {
+                            bail!("Only a paused outgoing transfer can resume")
+                        }
+                        t.state = "queued".into();
+                        t.error = None;
+                    } else {
+                        let filename = storage::safe_name(&name.clone().unwrap_or_else(|| {
+                            std::path::Path::new(&path)
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into()
+                        }))?;
+                        j.transfers.insert(
+                            id.clone(),
+                            Transfer {
+                                kind: kind.clone(),
+                                id: id.clone(),
+                                peer_id: peer.id.clone(),
+                                name: filename,
+                                size: source.metadata()?.len(),
+                                hash: String::new(),
+                                offset: 0,
+                                state: "queued".into(),
+                                direction: "send".into(),
+                                source: Some(path.clone()),
+                                destination: None,
+                                error: None,
+                                started_at: now(),
+                                bytes_per_second: 0.,
+                                metrics: Default::default(),
+                                channel: None,
+                            },
+                        );
+                    }
+                    active.insert(id.clone());
                 }
                 self.progress.lock().unwrap().remove(&id);
                 self.transfer_rates.lock().unwrap().remove(&id);
@@ -1042,8 +1228,16 @@ impl Engine {
                     {
                         e.transfer_error(&transfer_id, &transfer::user_error(&error));
                     }
+                    e.progress.lock().unwrap().remove(&transfer_id);
+                    e.transfer_rates.lock().unwrap().remove(&transfer_id);
+                    e.active_sends.lock().unwrap().remove(&transfer_id);
                 });
                 Ok(json!({"id":id}))
+            }
+            "retryNow" => {
+                self.route_failures.lock().unwrap().clear();
+                self.network_changed.notify_waiters();
+                Ok(json!({"ok":true}))
             }
             "resume" => {
                 let t = self
@@ -1054,6 +1248,16 @@ impl Engine {
                     .get(cmd["id"].as_str().unwrap_or(""))
                     .cloned()
                     .context("Unknown transfer")?;
+                if t.direction != "send" || t.state != "paused" {
+                    bail!("Only a paused outgoing transfer can resume")
+                }
+                if self.config.platform == "android"
+                    && t.source
+                        .as_deref()
+                        .is_some_and(|p| p.starts_with("/proc/self/fd/"))
+                {
+                    bail!("Select the source again to restore file access")
+                }
                 Box::pin(self.command(json!({"action":"send","id":t.id,"path":t.source,"name":t.name,"kind":t.kind,"peerId":t.peer_id}))).await
             }
             "acceptTransfer" => {
@@ -1079,6 +1283,7 @@ impl Engine {
                     t.peer_id.clone()
                 };
                 self.save()?;
+                self.release_receive(id);
                 if let Ok(peer) = self.peer(&peer_id) {
                     self.notify(peer, "cancelTransfer", json!({"id":id}))
                         .await?;
@@ -1099,7 +1304,7 @@ impl Engine {
     }
     pub fn transfer_error(&self, id: &str, error: &str) {
         if let Some(t) = self.journal.lock().unwrap().transfers.get_mut(id) {
-            if t.state != "cancelled" {
+            if !matches!(t.state.as_str(), "cancelled" | "complete") {
                 t.state = "paused".into();
                 t.error = Some(error.into());
             }

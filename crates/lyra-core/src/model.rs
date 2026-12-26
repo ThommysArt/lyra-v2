@@ -77,6 +77,8 @@ pub struct Journal {
     #[serde(default)]
     pub auto_accept: bool,
     #[serde(default)]
+    pub auto_tailscale: bool,
+    #[serde(default)]
     pub peer_networks: BTreeMap<String, PeerNetwork>,
     #[serde(default)]
     pub files_disabled: std::collections::BTreeSet<String>,

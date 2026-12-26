@@ -13,7 +13,11 @@ stay in the configured receive folder.
 
 Files and shared screens, including permitted audio, go to the peer you choose.
 When you play a URL on a device, that device contacts the media host. Optional
-Tailscale connections use your own Tailscale network. AirPlay exchanges data
+Tailscale connections use your own Tailscale network. With **Connect Tailscale
+when needed** enabled, a send or Files operation to a permitted peer can
+connect the device's existing VPN profile. This can affect DNS and routing
+for other apps. Lyra leaves the VPN connected until you disconnect it.
+Lyra stores known peer addresses locally to help it reconnect. AirPlay exchanges data
 with the AirPlay device you use.
 
 Remove a paired device in Lyra to revoke its pairing. Remove saved files through

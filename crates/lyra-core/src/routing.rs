@@ -1,5 +1,5 @@
 //! Route choice is based on pinned TLS reachability, never an SSID or discovery order.
-use crate::{model::Device, wire::validate_address, Engine};
+use crate::{model::Device, recovery::Unreachable, wire::validate_address, Engine};
 use anyhow::{bail, Result};
 use std::{net::IpAddr, time::Duration};
 
@@ -43,7 +43,14 @@ pub fn overlay(address: &str) -> bool {
 }
 impl Engine {
     pub(crate) fn confirm_local_route(&self, device: &Device, address: &str) {
-        if !overlay(address) {
+        if !overlay(address)
+            && !self
+                .temporary_routes
+                .lock()
+                .unwrap()
+                .get(&device.id)
+                .is_some_and(|a| a == address)
+        {
             self.local_routes.lock().unwrap().insert(
                 device.id.clone(),
                 LocalRoute {
@@ -56,6 +63,10 @@ impl Engine {
         }
     }
     pub(crate) fn forget_local_route(&self, id: &str, address: &str) {
+        self.route_failures
+            .lock()
+            .unwrap()
+            .insert((id.into(), address.into()), std::time::Instant::now());
         let mut temporary = self.temporary_routes.lock().unwrap();
         if temporary.get(id).is_some_and(|a| a == address) {
             temporary.remove(id);
@@ -113,6 +124,12 @@ impl Engine {
                     .take(16)
                     .cloned()
                     .collect::<Vec<_>>();
+                // Keep one last authenticated overlay hint when a peer turns its VPN off.
+                if !endpoints.iter().any(|a| overlay(a)) {
+                    if let Some(last) = peer.device.endpoints.iter().find(|a| overlay(a)) {
+                        endpoints.push(last.clone());
+                    }
+                }
                 endpoints.sort();
                 endpoints.dedup();
                 if endpoints == peer.device.endpoints {
@@ -127,6 +144,7 @@ impl Engine {
         };
         if changed {
             self.local_routes.lock().unwrap().remove(&device.id);
+            self.network_changed.notify_waiters();
             let _ = self.save();
         }
     }
@@ -191,6 +209,16 @@ impl Engine {
         device: &Device,
         channel: Option<Channel>,
     ) -> Result<String> {
+        // Share route selection across simultaneous chunk uploads. Re-read
+        // policy and the winning cache entry after acquiring the peer lock.
+        let search = self
+            .route_searches
+            .lock()
+            .unwrap()
+            .entry(device.id.clone())
+            .or_default()
+            .clone();
+        let _guard = search.lock().await;
         let policy = self
             .journal
             .lock()
@@ -233,9 +261,25 @@ impl Engine {
                     _ => true,
                 }
         });
-        addresses.sort();
-        addresses.dedup();
-        addresses.truncate(32);
+        let mut seen = std::collections::BTreeSet::new();
+        addresses.retain(|a| seen.insert(a.clone()) && (!overlay(a) || policy.allow_tailscale));
+        let failures = {
+            let mut failed = self.route_failures.lock().unwrap();
+            // Keep ordering information beyond the short cooldown. Otherwise a
+            // long retry delay repeatedly puts the same dead interfaces first.
+            failed.retain(|_, when| when.elapsed() < Duration::from_secs(1800));
+            failed
+                .iter()
+                .filter(|((id, _), _)| id == &device.id)
+                .map(|((_, addr), &when)| (addr.clone(), when))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        addresses.sort_by_key(|a| (failures.get(a).copied(), a != &device.address));
+        let cooling = |a: &str| {
+            failures
+                .get(a)
+                .is_some_and(|when| when.elapsed() < Duration::from_secs(8))
+        };
         // Reuse recent pinned TLS success. Probing before every chunk adds
         // queueing delays to a busy link and can incorrectly abandon a working route.
         if let Some(cached) = self.local_routes.lock().unwrap().get(&device.id) {
@@ -243,79 +287,87 @@ impl Engine {
                 && cached.fingerprint == device.fingerprint
                 && cached.preferred == device.address
                 && addresses.contains(&cached.address)
+                && !cooling(&cached.address)
                 && (policy.allow_tailscale || !overlay(&cached.address))
             {
                 return Ok(cached.address.clone());
             }
         }
-        let client = {
-            let mut clients = self.clients.lock().unwrap();
-            if let Some(client) = clients.get(&device.fingerprint) {
-                client.clone()
+        let client = self.peer_client(device)?;
+        // Stagger the other local addresses and the overlay, without waiting
+        // for every unreachable LAN interface to time out. Bound fan-out and
+        // give each transport its own slots so a long list cannot starve it.
+        use futures_util::{stream, StreamExt};
+        let has_local = addresses.iter().any(|a| !overlay(a) && !cooling(a));
+        let has_good = addresses.iter().any(|a| !cooling(a));
+        let probe = |address: String| {
+            let client = client.clone();
+            let delay = if has_good && cooling(&address) {
+                800
+            } else if overlay(&address) && has_local {
+                450
+            } else if !overlay(&address) && address != device.address && has_local {
+                150
             } else {
-                let client = crate::security::client(&device.fingerprint)?;
-                clients.insert(device.fingerprint.clone(), client.clone());
-                client
+                0
+            };
+            async move {
+                if delay > 0 {
+                    tokio::time::sleep(Duration::from_millis(delay)).await
+                }
+                let _permit = self.probes.acquire().await.ok()?;
+                if overlay(&address) && !self.allows_overlay(&device.id) {
+                    return None;
+                }
+                match client
+                    .get(format!("{address}/"))
+                    .timeout(Duration::from_secs(4))
+                    .send()
+                    .await
+                {
+                    Ok(_) => Some(address),
+                    Err(_) => {
+                        self.route_failures
+                            .lock()
+                            .unwrap()
+                            .insert((device.id.clone(), address), std::time::Instant::now());
+                        None
+                    }
+                }
             }
         };
-        // Prefer an explicitly refreshed local endpoint before stale learned addresses.
-        if channel != Some(Channel::Tailscale)
-            && validate_address(&device.address).is_ok()
-            && !overlay(&device.address)
-            && client
-                .get(format!("{}/", device.address))
-                .timeout(Duration::from_millis(300))
-                .send()
-                .await
-                .is_ok()
-        {
-            self.confirm_local_route(device, &device.address);
-            return Ok(device.address.clone());
-        }
-        // TLS plus the HTTP probe needs several round trips. A busy Wi-Fi link
-        // can exceed 1.2s even though it is reachable. Keep each tier bounded
-        // independently of the number of stale interfaces.
-        for is_overlay in [false, true] {
-            if is_overlay && (!policy.allow_tailscale || channel == Some(Channel::Wifi)) {
-                break;
-            }
-            let mut probes = tokio::task::JoinSet::new();
-            for address in addresses.iter().filter(|a| overlay(a) == is_overlay) {
-                let address = address.clone();
-                let client = client.clone();
-                probes.spawn(async move {
-                    client
-                        .get(format!("{address}/"))
-                        .timeout(Duration::from_secs(4))
-                        .send()
-                        .await
-                        .ok()
-                        .map(|_| address)
-                });
-            }
-            while let Some(result) = probes.join_next().await {
-                if let Ok(Some(address)) = result {
-                    if is_overlay && channel.is_none() {
-                        self.local_routes.lock().unwrap().insert(
-                            device.id.clone(),
-                            LocalRoute {
-                                address: address.clone(),
-                                fingerprint: device.fingerprint.clone(),
-                                preferred: device.address.clone(),
-                                verified: std::time::Instant::now(),
-                            },
-                        );
-                    } else {
-                        self.confirm_local_route(device, &address);
-                    }
-                    return Ok(address);
+        let (vpn, lan): (Vec<_>, Vec<_>) = addresses.into_iter().partition(|a| overlay(a));
+        let local = stream::iter(lan.into_iter().map(probe)).buffer_unordered(4);
+        let remote = stream::iter(vpn.into_iter().map(probe)).buffer_unordered(2);
+        let mut results = stream::select(local, remote);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while let Ok(Some(found)) = tokio::time::timeout_at(deadline, results.next()).await {
+            if let Some(address) = found {
+                if overlay(&address) && !self.allows_overlay(&device.id) {
+                    continue;
                 }
+                self.route_failures
+                    .lock()
+                    .unwrap()
+                    .remove(&(device.id.clone(), address.clone()));
+                if channel.is_none() {
+                    self.local_routes.lock().unwrap().insert(
+                        device.id.clone(),
+                        LocalRoute {
+                            address: address.clone(),
+                            fingerprint: device.fingerprint.clone(),
+                            preferred: device.address.clone(),
+                            verified: std::time::Instant::now(),
+                        },
+                    );
+                }
+                return Ok(address);
             }
         }
         if channel == Some(Channel::Tailscale) {
-            bail!("This device is unreachable over Tailscale. Check both VPN connections and the device address in Settings.");
+            return Err(Unreachable("This device is unreachable over Tailscale. Check both VPN connections and the device address in Settings.").into());
         }
-        bail!("No reachable permitted endpoint. Check Wi-Fi reachability, peer address, Tailscale connection and access rules in Settings.")
+        Err(Unreachable("No reachable permitted endpoint. Check Wi-Fi reachability, peer address, Tailscale connection and access rules in Settings.").into())
     }
 }
 

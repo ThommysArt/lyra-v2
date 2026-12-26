@@ -33,6 +33,7 @@ async fn run() -> anyhow::Result<()> {
     };
     println!("{}", json!({"ready":true,"snapshot":snapshot}));
     io::stdout().flush()?;
+    let readers = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
     for line in lines {
         let request: Value = match serde_json::from_str(&line?) {
             Ok(v) => v,
@@ -42,16 +43,46 @@ async fn run() -> anyhow::Result<()> {
             }
         };
         let id = request["requestId"].clone();
-        let result = engine.command(request).await;
-        println!(
-            "{}",
-            match result {
-                Ok(v) => json!({"requestId":id,"result":v}),
-                Err(e) => json!({"requestId":id,"error":e.to_string()}),
-            }
-        );
-        io::stdout().flush()?;
+        // Long polls and reachability checks must not head-of-line block
+        // Cancel or the notifications worker. Mutations retain input order.
+        if matches!(
+            request["action"].as_str(),
+            Some(
+                "backgroundSnapshot"
+                    | "checkPeerConnection"
+                    | "peerCapabilities"
+                    | "listRemoteFiles"
+                    | "fetchRemoteFile"
+            )
+        ) {
+            let Ok(permit) = readers.clone().try_acquire_owned() else {
+                println!(
+                    "{}",
+                    json!({"requestId":id,"error":"Too many concurrent reads"})
+                );
+                continue;
+            };
+            let e = engine.clone();
+            tokio::spawn(async move {
+                let _permit = permit;
+                reply(&e, request).await
+            });
+        } else {
+            reply(&engine, request).await
+        }
     }
     engine.stop();
     Ok(())
+}
+async fn reply(engine: &std::sync::Arc<Engine>, request: Value) {
+    let id = request["requestId"].clone();
+    let result = engine.command(request).await;
+    println!(
+        "{}",
+        match result {
+            Ok(v) => json!({"requestId":id,"result":v}),
+            Err(e) => json!({"requestId":id,"error":e.to_string()}),
+        }
+    );
+    let _ = io::stdout().flush();
 }

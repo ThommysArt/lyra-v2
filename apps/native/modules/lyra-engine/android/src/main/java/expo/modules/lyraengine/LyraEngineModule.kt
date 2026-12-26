@@ -59,6 +59,11 @@ object OpenSources {
 class LyraEngineModule:Module(){
  override fun definition()=ModuleDefinition {
   Name("LyraEngine")
+  OnActivityEntersForeground { Tailscale.foreground = appContext.currentActivity?.let { java.lang.ref.WeakReference(it) } }
+  OnActivityEntersBackground { Tailscale.foreground = null }
+  AsyncFunction("stageBatchAsync") Coroutine { items:String ->
+   withContext(Dispatchers.IO) { Selection.batch(appContext.reactContext!!, JSONArray(items)).toString() }
+  }
   AsyncFunction("usbAccessoryAsync"){connect:Boolean->if(connect)AccessoryBridge.request(appContext.reactContext!!)else{AccessoryBridge.stop();AccessoryBridge.status()}}
   AsyncFunction("usbAccessoryStatusAsync"){AccessoryBridge.status()}
   AsyncFunction("playUriAsync"){peer:String,uri:String,name:String->PlaybackSources.play(appContext.reactContext!!,peer,uri,name)}

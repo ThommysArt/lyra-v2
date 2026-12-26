@@ -1,4 +1,5 @@
 use crate::{
+    recovery::{transient, Unreachable},
     routing::Channel,
     security::{digest, Signed},
     Engine,
@@ -261,8 +262,11 @@ impl Engine {
     pub(crate) async fn list_remote_files(&self, cmd: &Value) -> Result<Value> {
         let peer = self.peer(cmd["peerId"].as_str().context("Missing peer")?)?;
         let requested = Channel::requested(&cmd["channel"])?;
-        let (address, channel) = self.transfer_route(&peer, requested).await?;
-        let mut page = self
+        let mut attempts = 0;
+        loop {
+            let result = async {
+                let (address, channel) = self.transfer_route(&peer, requested).await?;
+                let mut page = self
             .rpc_at(
                 &peer,
                 &address,
@@ -279,8 +283,21 @@ impl Engine {
                     error
                 }
             })?;
-        page["channel"] = json!(channel);
-        Ok(page)
+                page["channel"] = json!(channel);
+                Ok(page)
+            }
+            .await;
+            if !result.as_ref().is_err_and(transient) || attempts >= 3 {
+                return result;
+            }
+            if requested.is_none() || requested == Some(Channel::Tailscale) {
+                self.request_overlay(&peer)
+            }
+            attempts += 1;
+            if attempts > 1 {
+                tokio::time::sleep(Duration::from_secs(attempts)).await;
+            }
+        }
     }
 
     pub(crate) async fn fetch_remote_file(&self, cmd: &Value) -> Result<Value> {
@@ -295,79 +312,101 @@ impl Engine {
         let destination = cmd["destination"]
             .as_str()
             .context("Missing download destination")?;
-        let (address, channel) = self
-            .transfer_route(&peer, Channel::requested(&cmd["channel"])?)
-            .await?;
-        let request = Signed::for_peer(
-            &self.signing,
-            &peer.id,
-            "filesRead",
-            json!({
-                "path":names, "grant":cmd["grant"], "max":max
-            }),
-        );
-        let response = tokio::time::timeout(
-            Duration::from_secs(30),
-            self.peer_client(&peer)?
-                .post(format!("{address}/files/read"))
-                .json(&request)
-                .send(),
-        )
-        .await
-        .context("The computer did not open the file in time")
-        .and_then(|response| Ok(response?));
-        let response = match response {
-            Ok(response) => response,
-            Err(error) => {
-                self.forget_local_route(&peer.id, &address);
-                return Err(error);
-            }
-        };
-        if !response.status().is_success() {
-            let error: Value = tokio::time::timeout(Duration::from_secs(10), response.json())
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .unwrap_or_default();
-            bail!(
-                "{}",
-                error["error"]
-                    .as_str()
-                    .unwrap_or("The computer could not open this file")
-            );
-        }
-        let length = response.content_length().context("Missing file size")?;
-        if length > max {
-            bail!("Images larger than 25 MB can be downloaded");
-        }
+        let requested = Channel::requested(&cmd["channel"])?;
+        // A progressing body can legitimately take hours. Bound each read
+        // instead of inheriting the RPC client's total request deadline.
+        let client = crate::security::pinned_client(&peer.fingerprint)?
+            .read_timeout(Duration::from_secs(30))
+            .build()?;
         let output = tokio::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(destination)
             .await?;
         let mut output = tokio::io::BufWriter::with_capacity(256 * 1024, output);
-        let result = async {
-            let mut total = 0u64;
-            let mut stream = response.bytes_stream();
-            while let Some(chunk) = tokio::time::timeout(Duration::from_secs(30), stream.next())
-                .await
-                .context("The file download stopped responding")?
-            {
-                let chunk = chunk?;
-                total += chunk.len() as u64;
-                if total > length {
-                    bail!("The file size changed during download");
+        let mut total = 0u64;
+        let mut prefix = ring::digest::Context::new(&ring::digest::SHA256);
+        let mut size = None;
+        let mut attempts = 0;
+        let result = loop {
+            let mut attempted = None;
+            let result = async {
+                let (address, channel) = self.transfer_route(&peer, requested).await?;
+                attempted = Some(address.clone());
+                let request = Signed::for_peer(
+                    &self.signing,
+                    &peer.id,
+                    "filesRead",
+                    json!({
+                        "path":names,"grant":cmd["grant"],"max":max,"offset":total,
+                        "prefix":hex::encode(prefix.clone().finish().as_ref()),"size":size
+                    }),
+                );
+                let response = client
+                    .post(format!("{address}/files/read"))
+                    .json(&request)
+                    .send()
+                    .await?;
+                if !response.status().is_success() {
+                    let error: Value = response.json().await.unwrap_or_default();
+                    bail!(
+                        "{}",
+                        error["error"]
+                            .as_str()
+                            .unwrap_or("The computer could not open this file")
+                    )
                 }
-                output.write_all(&chunk).await?;
+                if total != 0
+                    && response
+                        .headers()
+                        .get("x-lyra-offset")
+                        .and_then(|h| h.to_str().ok()?.parse::<u64>().ok())
+                        != Some(total)
+                {
+                    bail!("Update Lyra on the computer to resume a download")
+                }
+                let length = total
+                    .checked_add(response.content_length().context("Missing file size")?)
+                    .context("Invalid file length")?;
+                if length > max {
+                    bail!("Images larger than 25 MB can be downloaded")
+                }
+                if size.is_some_and(|s| s != length) {
+                    bail!("File size changed during download")
+                }
+                size = Some(length);
+                let mut stream = response.bytes_stream();
+                while let Some(chunk) = stream.next().await {
+                    let chunk = chunk.map_err(|_| Unreachable("File download interrupted"))?;
+                    if chunk.len() as u64 > length - total {
+                        bail!("File size changed during download")
+                    }
+                    output.write_all(&chunk).await?;
+                    prefix.update(&chunk);
+                    total += chunk.len() as u64;
+                }
+                if total != length {
+                    return Err(Unreachable("File download interrupted").into());
+                }
+                output.flush().await?;
+                output.get_ref().sync_all().await?;
+                Ok(json!({"name":name,"channel":channel}))
             }
-            if total != length {
-                bail!("The file download was interrupted");
+            .await;
+            if !result.as_ref().is_err_and(transient) || attempts >= 3 {
+                break result;
             }
-            output.flush().await?;
-            output.get_ref().sync_all().await?;
-            Ok(json!({"name":name,"channel":channel}))
-        }
-        .await;
+            if let Some(address) = attempted {
+                self.forget_local_route(&peer.id, &address);
+            }
+            if requested.is_none() || requested == Some(Channel::Tailscale) {
+                self.request_overlay(&peer)
+            }
+            attempts += 1;
+            if attempts > 1 {
+                tokio::time::sleep(Duration::from_secs(attempts)).await;
+            }
+        };
         drop(output);
         if result.is_err() {
             let _ = tokio::fs::remove_file(destination).await;
@@ -409,6 +448,7 @@ async fn read_file(engine: Arc<Engine>, source: IpAddr, request: Signed) -> Resu
         .clone()
         .try_acquire_owned()
         .context("The computer is busy reading files")?;
+    let offset = request.body["offset"].as_u64().unwrap_or(0);
     let (file, size) = tokio::task::spawn_blocking(move || -> Result<_> {
         let dir = open_folder(&root, &names)?;
         #[cfg(windows)]
@@ -428,7 +468,28 @@ async fn read_file(engine: Arc<Engine>, source: IpAddr, request: Signed) -> Resu
         if !meta.is_file() {
             bail!("Choose a regular file");
         }
-        Ok((file, meta.len()))
+        // Authenticate the entire retained prefix against this open file,
+        // even for same-length edits. Never concatenate unverified versions.
+        if offset > 0 {
+            use std::io::Read;
+            if request.body["size"] != meta.len() || meta.len() > max || offset > meta.len() {
+                bail!("File size changed during download")
+            }
+            let mut reader = (&file).take(offset);
+            let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+            let mut buf = vec![0; 256 * 1024];
+            while reader.limit() > 0 {
+                let n = reader.read(&mut buf)?;
+                if n == 0 {
+                    bail!("File changed during download")
+                }
+                hash.update(&buf[..n]);
+            }
+            if request.body["prefix"] != hex::encode(hash.finish().as_ref()) {
+                bail!("File changed during download")
+            }
+        }
+        Ok((file, meta.len() - offset))
     })
     .await?
     .context("Cannot open this file")?;
@@ -463,6 +524,7 @@ async fn read_file(engine: Arc<Engine>, source: IpAddr, request: Signed) -> Resu
     );
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header("x-lyra-offset", offset)
         .header(header::CONTENT_LENGTH, size)
         .body(Body::from_stream(body))?)
 }

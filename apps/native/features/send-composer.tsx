@@ -11,7 +11,7 @@ import { bytes } from "@lyra-v2/protocol";
 import Native from "../modules/lyra-engine";
 import { useLyra, type SendItem } from "./lyra";
 import { Text } from "./text";
-import { Button, TextEditor, useTheme } from "./ui";
+import { Button, Switch, TextEditor, useTheme } from "./ui";
 
 export function SendComposer() {
 	const {
@@ -26,6 +26,7 @@ export function SendComposer() {
 	} = useLyra();
 	const { s, colors } = useTheme();
 	const insets = useSafeAreaInsets();
+	const [bundle,setBundle]=useState(false);
 	const [items, setItems] = useState<SendItem[]>([]),
 		[text, setText] = useState(""),
 		[editing, setEditing] = useState(false),
@@ -76,7 +77,11 @@ export function SendComposer() {
 				setText("");
 			}
 			// Remove only items actually queued. A later failure leaves the remaining draft intact.
-			for (const item of pending) {
+			if(bundle && pending.length>1){
+                await sendItems(selected, pending, true);
+                setItems([]);
+                setBundle(false);
+            } else for (const item of pending) {
 				await sendItems(selected, [item]);
 				setItems((prev) => prev.filter((f) => f.uri !== item.uri));
 			}
@@ -250,7 +255,12 @@ export function SendComposer() {
 						{items.some((i) => i.kind === "folder") && (
 							<Text style={s.small}>Folders are sent as ZIP archives.</Text>
 						)}
-						<Text style={s.h2}>Send to</Text>
+						{items.length>1 && <View style={s.row}>
+                            <View style={{flex:1}}><Text style={s.body}>Send as one ZIP</Text>
+                            <Text style={s.small}>Uses temporary space for a copy of the selected files.</Text></View>
+                            <Switch label="Send as one ZIP" value={bundle} onValueChange={setBundle}/>
+                        </View>}
+                        <Text style={s.h2}>Send to</Text>
 						<View style={s.actions}>
 							{peers.map((p) => (
 								<Button

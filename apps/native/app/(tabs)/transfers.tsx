@@ -105,7 +105,7 @@ export default function Transfers() {
 						{bytes(t.offset)} / {bytes(t.size)}
 						{t.channel && ` · ${transferChannels[t.channel]}`}
 						{transferSpeed(t) ? ` · ${transferSpeed(t)}` : ""} ·{" "}
-						{t.state === "finalizing" ? "Saving to Downloads" : t.state}
+						{t.state === "waiting" ? "Waiting for device" : t.state === "finalizing" ? "Saving to Downloads" : t.state}
 					</Text>
 				</View>
 			</View>
@@ -127,7 +127,8 @@ export default function Transfers() {
 						}
 					/>
 				)}
-				{t.direction === "send" && t.state === "paused" && (
+				{t.state==="waiting" && <Button title="Retry now" onPress={()=>run(()=>command({action:"retryNow"}))}/>}
+                {t.direction === "send" && t.state === "paused" && (
 					<Button
 						title="Resume"
 						onPress={() => run(() => command({ action: "resume", id: t.id }))}
