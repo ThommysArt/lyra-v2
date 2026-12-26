@@ -1263,7 +1263,8 @@ async fn offline_send_wakes_on_endpoint_change_and_has_one_owner() {
     let db = tempfile::tempdir().unwrap();
     let key = security::random_key();
     let a = engine(&da, "Phone", &key).await;
-    let b = engine(&db, "Desktop", &security::random_key()).await;
+    let desktop_key = security::random_key();
+    let b = engine(&db, "Desktop", &desktop_key).await;
     a.command(json!({"action":"pair","invite":b.invite()}))
         .await
         .unwrap();
@@ -1274,8 +1275,18 @@ async fn offline_send_wakes_on_endpoint_change_and_has_one_owner() {
     std::fs::write(&path, b"survives reconnection").unwrap();
     let change =
         |address: &str| json!({"action":"setPeerAddress","peerId":b.device.id,"address":address});
-    a.command(change("https://127.0.0.1:1")).await.unwrap();
-    // Only the simulated failed address should be available initially.
+    // Stop the real receiver so an authenticated heartbeat cannot teach the
+    // sender a working address during the simulated outage. Accept and close
+    // loopback connections to avoid platform-specific closed-port backoff.
+    b.stop();
+    let offline = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("https://{}", offline.local_addr().unwrap());
+    let reject = tokio::spawn(async move {
+        while let Ok((socket, _)) = offline.accept().await {
+            drop(socket);
+        }
+    });
+    a.command(change(&address)).await.unwrap();
     a.journal
         .lock()
         .unwrap()
@@ -1300,7 +1311,11 @@ async fn offline_send_wakes_on_endpoint_change_and_has_one_owner() {
             }
         })
         .await
-        .unwrap()
+        .unwrap_or_else(|_| {
+            let journal = engine.journal.lock().unwrap();
+            let t = &journal.transfers[&id];
+            panic!("expected {state}, got {} with error {:?}", t.state, t.error);
+        })
     };
     wait(a.clone(), id.clone(), "waiting").await;
     assert!(a.command(json!({"action":"resume","id":id})).await.is_err());
@@ -1315,6 +1330,8 @@ async fn offline_send_wakes_on_endpoint_change_and_has_one_owner() {
         .unwrap();
     a.stop();
     let a = engine(&da, "Phone", &key).await;
+    wait(a.clone(), id.clone(), "waiting").await;
+    let b = engine(&db, "Desktop", &desktop_key).await;
     a.command(change(&b.device.address)).await.unwrap();
     wait(a.clone(), id.clone(), "complete").await;
     assert_eq!(
@@ -1330,6 +1347,7 @@ async fn offline_send_wakes_on_endpoint_change_and_has_one_owner() {
     assert!(a.command(json!({"action":"resume","id":id})).await.is_err());
     a.stop();
     b.stop();
+    reject.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

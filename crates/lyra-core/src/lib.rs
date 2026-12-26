@@ -951,8 +951,6 @@ impl Engine {
                 let id = cmd["peerId"].as_str().context("Missing device")?;
                 let address = cmd["address"].as_str().context("Missing address")?;
                 wire::validate_address(address)?;
-                self.local_routes.lock().unwrap().remove(id);
-                self.network_changed.notify_waiters();
                 {
                     let mut j = self.journal.lock().unwrap();
                     let known =
@@ -967,6 +965,9 @@ impl Engine {
                         p.device.address = address.into();
                     }
                 }
+                // Publish the new endpoint before waking route selection.
+                self.local_routes.lock().unwrap().remove(id);
+                self.network_changed.notify_waiters();
                 self.save()?;
                 Ok(json!({"ok":true}))
             }
