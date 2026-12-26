@@ -17,6 +17,11 @@ import java.util.concurrent.TimeUnit
 
 class LyraService:Service(){
  private lateinit var notices: TransferNotifications
+ private val publishing=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+ private val publisher=Executors.newSingleThreadExecutor()
+ private val watcher=Executors.newSingleThreadScheduledExecutor()
+ private var revision=-1L
+ private var waitMs=0
  private val worker=Executors.newSingleThreadScheduledExecutor()
  private var multicast:WifiManager.MulticastLock?=null
  private var connectivity:ConnectivityManager?=null
@@ -42,10 +47,33 @@ class LyraService:Service(){
    val host=localAddress()
    val config=JSONObject().put("root",File(noBackupFilesDir,"engine").absolutePath).put("downloads",File(filesDir,"received").absolutePath).put("name",Build.MODEL).put("platform","android").put("port",53328).put("advertisedHost",host).put("disableDiscovery",false)
    NativeBridge.result(NativeBridge.start(config.toString(),NativeBridge.protectionKey(this)))
-   networkCallback=object:ConnectivityManager.NetworkCallback(){override fun onLinkPropertiesChanged(network:Network,properties:LinkProperties){worker.execute{try{NativeBridge.call("setAddress","host" to localAddress())}catch(_:Exception){}}}}
-   connectivity?.registerDefaultNetworkCallback(networkCallback!!)
+   networkCallback=object:ConnectivityManager.NetworkCallback(){
+    private fun refresh() {
+     runCatching { worker.execute {
+      runCatching { NativeBridge.call("setAddress","host" to localAddress()) }
+      discover()
+     } }
+    }
+    override fun onLinkPropertiesChanged(network:Network,properties:LinkProperties) = refresh()
+    override fun onLost(network:Network) = refresh()
+   }
+   connectivity?.registerNetworkCallback(NetworkRequest.Builder()
+    .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(),networkCallback!!)
   }catch(e:Exception){failure=e.message;stopSelf()}}
-  worker.scheduleWithFixedDelay({try{poll(pending)}catch(_:Exception){}},1,1,TimeUnit.SECONDS)
+  watcher.scheduleWithFixedDelay({try{poll(pending)}catch(_:Exception){Thread.sleep(1000)}},500,200,TimeUnit.MILLISECONDS)
+  worker.scheduleWithFixedDelay({discover()},0,60,TimeUnit.SECONDS)
+ }
+ private var releaseLock:java.util.concurrent.ScheduledFuture<*>?=null
+ private fun discover() {
+  // Keep the unicast listener running. Allow mDNS discovery on link changes
+  // and periodically while idle without holding a permanent multicast lock.
+  runCatching {
+   releaseLock?.cancel(false)
+   multicast?.acquire()
+   releaseLock=worker.schedule({
+    runCatching { if (multicast?.isHeld==true) multicast?.release() }
+   },15,TimeUnit.SECONDS)
+  }
  }
  private fun localAddress():String {
   val manager=connectivity?:getSystemService(ConnectivityManager::class.java)
@@ -61,7 +89,7 @@ class LyraService:Service(){
    worker.execute {
     runCatching {
      val transfer = NativeBridge.call("transferDetails", "id" to id)
-     if (transfer.optString("state") in listOf("sending","receiving","offering","accepted","queued"))
+     if (transfer.optString("state") in listOf("sending","receiving","offering","accepted","queued","waiting"))
       NativeBridge.call("cancel", "id" to id)
     }
    }
@@ -73,13 +101,30 @@ class LyraService:Service(){
   val sources = getSharedPreferences("lyra-sources",0).all.keys
   val watched = JSONArray(published + sources + OpenSources.descriptors.keys)
   val snapshot = NativeBridge.call("backgroundSnapshot", "instance" to engineInstance,
-   "afterEvent" to lastEvent, "watchTransfers" to watched)
+   "afterEvent" to lastEvent, "watchTransfers" to watched, "revision" to revision, "waitMs" to waitMs)
+  if (watcher.isShutdown) return
+  revision=snapshot.getLong("revision")
+  waitMs=if (snapshot.getJSONArray("transfers").length()>0 || snapshot.optJSONArray("playback")?.length()!=0) 800 else 15000
   val instance = snapshot.getString("instance")
   if (instance != engineInstance) lastEvent = 0
   engineInstance = instance
   OpenSources.releaseFinished(this,snapshot);PlaybackSources.release(snapshot);val playback=snapshot.optJSONArray("playback");val incoming=mutableSetOf<String>();if(playback!=null)for(i in 0 until playback.length()){val session=playback.getJSONObject(i);if(session.optString("status")=="incoming"){val id=session.getString("id");incoming.add(id);if(playbackNotices.add(id)){getSystemService(NotificationManager::class.java).notify(id.hashCode(),Notification.Builder(this,"lyra-events").setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("Playback request").setContentText(session.optString("title","Open Lyra to review")).setContentIntent(open).setAutoCancel(true).build())}}};playbackNotices.retainAll(incoming);val transfers=snapshot.getJSONArray("transfers")
   runCatching { notices.refresh(transfers) }
-  for(i in 0 until transfers.length()){val t=transfers.getJSONObject(i);if(t.optString("state")=="finalizing"){try{val uri=publish(t);NativeBridge.call("finalizeReceive","id" to t.getString("id"),"destination" to uri);clearPublished(t.getString("id"))}catch(e:Exception){NativeBridge.call("finalizeReceive","id" to t.getString("id"),"error" to (e.message?:"Cannot save to Downloads"))}}}
+  for (i in 0 until transfers.length()) {
+   val transfer = transfers.getJSONObject(i)
+   val id = transfer.getString("id")
+   if (transfer.optString("state") != "finalizing" || !publishing.add(id)) continue
+   publisher.execute {
+    try {
+     if (NativeBridge.call("transferDetails", "id" to id).optString("state") != "finalizing") return@execute
+     val uri = publish(transfer)
+     NativeBridge.call("finalizeReceive", "id" to id, "destination" to uri)
+     clearPublished(id)
+    } catch (e: Exception) {
+     runCatching { NativeBridge.call("finalizeReceive", "id" to id, "error" to (e.message ?: "Cannot save to Downloads")) }
+    } finally { publishing.remove(id) }
+   }
+  }
   // Finish cleanup if the process stopped after the engine saved its acknowledgement.
   for(i in 0 until transfers.length()){val t=transfers.getJSONObject(i);if(t.optString("state")=="complete"&&t.optString("direction")=="receive")clearPublished(t.getString("id"))}
   val events = snapshot.getJSONArray("events")
@@ -90,9 +135,34 @@ class LyraService:Service(){
    val seq = event.getLong("seq")
    if (seq <= lastEvent) continue
    lastEvent = seq
-   if (!manager.areNotificationsEnabled()) continue
    val kind = event.getString("kind")
    val data = event.getJSONObject("data")
+   if (kind == "resumeSource") {
+    val id = data.getString("id")
+    val saved = getSharedPreferences("lyra-sources",0).getString(id,null)
+    if (saved != null) worker.execute {
+     runCatching {
+      val source = JSONObject(saved)
+      OpenSources.send(this,source.getString("peerId"),source.getString("uri"),source.getString("name"),id,source.optString("kind","file"))
+     }
+    }
+    continue
+   }
+   if (kind == "connectTailscale" && System.currentTimeMillis()/1000 - data.optLong("at") in 0L..20L) {
+    val dashboard = NativeBridge.call("dashboard")
+    val peers = dashboard.getJSONArray("peers")
+    if (dashboard.optBoolean("autoTailscale") && (0 until peers.length()).any {
+      val peer = peers.getJSONObject(it)
+      peer.optBoolean("confirmed") && peer.getJSONObject("device").getString("id") == data.getString("peerId") &&
+       peer.getJSONObject("network").optBoolean("allowTailscale")
+    }) Tailscale.connect(this) { message ->
+     if (manager.areNotificationsEnabled()) manager.notify(2, Notification.Builder(this,"lyra-events")
+      .setSmallIcon(android.R.drawable.stat_notify_error).setContentTitle("Lyra").setContentText(message)
+      .setContentIntent(open).setAutoCancel(true).build())
+    }
+    continue
+   }
+   if (!manager.areNotificationsEnabled()) continue
    val title = when (kind) {
     "pairRequest" -> "Pairing request"
     "transferOffer" -> {
@@ -166,6 +236,6 @@ class LyraService:Service(){
   }catch(e:Exception){if(media)contentResolver.delete(uri,null,null)else DocumentsContract.deleteDocument(contentResolver,uri);prefs.edit().remove(id).commit();throw e}
  }
 
- override fun onDestroy(){AccessoryBridge.stop();running=false;worker.shutdownNow();TransferWidget.update(this,null);try{networkCallback?.let{connectivity?.unregisterNetworkCallback(it)}}catch(_:Exception){};try{multicast?.release()}catch(_:Exception){};NativeBridge.stop();super.onDestroy()}
+ override fun onDestroy(){AccessoryBridge.stop();running=false;worker.shutdownNow();watcher.shutdownNow();publisher.shutdownNow();TransferWidget.update(this,null);try{networkCallback?.let{connectivity?.unregisterNetworkCallback(it)}}catch(_:Exception){};try{multicast?.release()}catch(_:Exception){};NativeBridge.stop();super.onDestroy()}
 }
 class LyraBoot:BroadcastReceiver(){override fun onReceive(context:Context,intent:Intent){if(context.getSharedPreferences("lyra",0).getBoolean("enabled",false)){try{LyraService.start(context)}catch(_:Exception){}}}}

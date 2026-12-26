@@ -53,6 +53,25 @@ object Selection {
   val file=File(directory(context),"${UUID.randomUUID()}.zip");try{file.outputStream().use{output->val zip=ZipOutputStream(output);zip.setLevel(0);writer(zip);zip.finish();zip.flush();output.fd.sync()}}catch(e:Exception){file.delete();throw e}
   return JSONObject().put("uri",Uri.fromFile(file).toString()).put("name",name).put("kind",kind).put("size",file.length())
  }
+ fun batch(context: Context, items: JSONArray): JSONObject {
+  require(items.length() >= 2) { "Choose two or more files" }
+  return archive(context, "Lyra files.zip", "folder") { zip ->
+   val used = mutableSetOf<String>()
+   for (index in 0 until items.length()) {
+    val item = items.getJSONObject(index)
+    val original = safe(item.getString("name"))
+    require(!original.contains(':')) { "Unsupported archive name" }
+    var name = original
+    var number = 2
+    while (!used.add(name.lowercase())) name = "${number++}-$original"
+    val uri = Uri.parse(item.getString("uri"))
+    zip.putNextEntry(ZipEntry(name))
+    val input = context.contentResolver.openInputStream(uri) ?: error("Cannot open $original")
+    input.use { it.copyTo(zip, 256 * 1024) }
+    zip.closeEntry()
+   }
+  }
+ }
  private fun folder(context:Context,tree:Uri):JSONObject {
   val id=DocumentsContract.getTreeDocumentId(tree);val root=DocumentsContract.buildDocumentUriUsingTree(tree,id)
   var title="Folder";context.contentResolver.query(root,arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())title=it.getString(0)}

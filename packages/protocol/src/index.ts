@@ -77,6 +77,7 @@ export interface Snapshot {
 	pairings: Pairing[];
 	transfers: Transfer[];
 	autoAccept: boolean;
+	autoTailscale?: boolean;
 	events: EngineEvent[];
 }
 export type Command = Record<string, unknown> & { action: string };

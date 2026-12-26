@@ -143,7 +143,7 @@ impl Engine {
             }
         }
         self.save()?;
-        let _slot = self.send_slots.clone().acquire_owned().await?;
+        let slot = self.send_slots.clone().acquire_owned().await?;
         self.check_cancel(&id)?;
         let initial_hash_started = std::time::Instant::now();
         let hash_source = source.try_clone()?;
@@ -152,12 +152,16 @@ impl Engine {
         {
             let mut j = self.journal.lock().unwrap();
             if let Some(old) = j.transfers.get(&id) {
+                if old.state == "cancelled" {
+                    bail!("Transfer cancelled")
+                }
                 if (!old.hash.is_empty() && (old.hash != hash || old.size != size))
                     || old.peer_id != peer.id
                 {
                     bail!("Source changed; start a new transfer");
                 }
             }
+            let previous = j.transfers.get(&id).map_or(0, |t| t.offset);
             j.transfers.insert(
                 id.clone(),
                 Transfer {
@@ -167,7 +171,7 @@ impl Engine {
                     name: name.clone(),
                     size,
                     hash: hash.clone(),
-                    offset: 0,
+                    offset: previous,
                     state: "offering".into(),
                     direction: "send".into(),
                     source: Some(path),
@@ -188,23 +192,86 @@ impl Engine {
                 initial_hash_started.elapsed().as_secs_f64() * 1000.0,
             )],
         );
+        drop(slot);
+        // Keep the original open descriptor across route changes, including SAF
+        // sources. A retry seeks to the receiver prefix and never re-opens a path.
+        let source = Arc::new(std::sync::Mutex::new(source));
+        let offer = json!({"id":id,"name":name,"size":size,"hash":hash,"kind":kind});
+        let mut round = 0;
+        let mut approval_deadline = None;
+        loop {
+            self.check_cancel(&id)?;
+            let slot = self.send_slots.clone().acquire_owned().await?;
+            let result = self
+                .send_attempt(
+                    peer.clone(),
+                    id.clone(),
+                    source.clone(),
+                    &offer,
+                    &mut approval_deadline,
+                )
+                .await;
+            drop(slot);
+            if !result.as_ref().is_err_and(transient) {
+                return result;
+            }
+            self.check_cancel(&id)?;
+            if self.peer(&peer.id)?.binding() != peer.binding() {
+                bail!("Pairing changed")
+            }
+            {
+                let mut j = self.journal.lock().unwrap();
+                let t = j.transfers.get_mut(&id).context("Unknown transfer")?;
+                if t.state == "cancelled" {
+                    bail!("Transfer cancelled")
+                }
+                t.state = "waiting".into();
+                t.bytes_per_second = 0.;
+            }
+            self.progress.lock().unwrap().remove(&id);
+            self.transfer_rates.lock().unwrap().remove(&id);
+            self.record_metrics(&id, &[("reconnections", 1.)]);
+            self.save()?;
+            if round == 0 {
+                self.request_overlay(&peer)
+            }
+            self.retry_delay(&id, round).await?;
+            round = round.saturating_add(1);
+        }
+    }
+
+    async fn send_attempt(
+        self: &Arc<Self>,
+        peer: Device,
+        id: String,
+        source: Arc<std::sync::Mutex<std::fs::File>>,
+        offer: &Value,
+        approval_deadline: &mut Option<tokio::time::Instant>,
+    ) -> Result<()> {
+        self.check_cancel(&id)?;
+        let size = offer["size"].as_u64().context("Missing size")?;
+        let name = &offer["name"];
         let mut remote = self
-            .rpc(
-                &peer,
-                "offer",
-                json!({"id":id,"name":name,"size":size,"hash":hash,"kind":kind}),
-            )
+            .transfer_rpc(&peer, &id, "offer", offer.clone())
             .await?;
-        for _ in 0..600 {
-            if remote["state"] != "offered" {
-                break;
+        while remote["state"] == "offered" {
+            let limit = approval_deadline.get_or_insert_with(|| {
+                tokio::time::Instant::now() + std::time::Duration::from_secs(300)
+            });
+            if tokio::time::Instant::now() >= *limit {
+                bail!("Transfer approval timed out")
             }
             self.check_cancel(&id)?;
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            remote = self.rpc(&peer, "status", json!({"id":id})).await?;
+            remote = self
+                .transfer_rpc(&peer, &id, "status", json!({"id":id}))
+                .await?;
         }
         if remote["state"] == "cancelled" || remote["state"] == "offered" {
             bail!("Transfer declined or acceptance timed out");
+        }
+        if remote["id"] != id || remote["hash"] != offer["hash"] || remote["size"] != size {
+            bail!("Transfer identity mismatch");
         }
         let mut offset = remote["offset"]
             .as_u64()
@@ -231,11 +298,26 @@ impl Engine {
             t.offset = offset;
             t.state = "sending".into();
         }
+        // Persist acceptance before the first potentially slow chunk. A restart
+        // can then distinguish an active send from a pending approval.
+        self.save()?;
+        // Use smaller requests after repeated interruptions. Keep the fast
+        // path and receiver limits unchanged for healthy links.
+        let recovering = self.journal.lock().unwrap().transfers[&id]
+            .metrics
+            .contains_key("reconnections");
         let chunk_size = remote["maxChunkSize"]
             .as_u64()
             .unwrap_or(4 * 1024 * 1024)
             .min(CHUNK as u64)
-            .clamp(1, 8 * 1024 * 1024) as usize;
+            .clamp(
+                1,
+                if recovering {
+                    1024 * 1024
+                } else {
+                    8 * 1024 * 1024
+                },
+            ) as usize;
         let mut saved_at = std::time::Instant::now();
         // Prepare exactly one chunk ahead while the previous chunk is crossing
         // the network. Reserve capacity before allocating to bound memory.
@@ -244,7 +326,7 @@ impl Engine {
         let reader_id = id.clone();
         let reader_runtime = tokio::runtime::Handle::current();
         tokio::task::spawn_blocking(move || {
-            let mut file = source;
+            let mut file = source.lock().unwrap();
             if let Err(error) = file.seek(SeekFrom::Start(starting_offset)) {
                 let _ = prepared.blocking_send(Err(error.into()));
                 return;
@@ -288,7 +370,10 @@ impl Engine {
             }
         }
         let mut upload_tasks = Uploads(Vec::new());
-        let window = remote["pipeline"].as_u64().unwrap_or(1).clamp(1, 4) as usize;
+        let window = remote["pipeline"]
+            .as_u64()
+            .unwrap_or(1)
+            .clamp(1, if recovering { 2 } else { 4 }) as usize;
         let mut uploads = FuturesOrdered::new();
         // Requests belong to one ordered stream. A later chunk waiting for
         // its predecessor must observe that predecessor making progress too.
@@ -349,9 +434,11 @@ impl Engine {
                             "chunk",
                             json!({"id":upload_id,"offset":upload_offset,"hash":hash}),
                         );
+                        let mut attempted = None;
                         let request = async {
                             let (address, channel) =
                                 engine.transfer_route(&upload_peer, None).await?;
+                            attempted = Some(address.clone());
                             let response = client
                                 .put(format!("{}/chunk/{}/{}", address, upload_id, upload_offset))
                                 .timeout(std::time::Duration::from_secs(3600))
@@ -367,15 +454,19 @@ impl Engine {
                                     return Err(error.into());
                                 }
                             };
-                            engine.confirm_local_route(&upload_peer, &address);
+
                             let status = response.status();
                             let value: Value = response.json().await?;
+                            if status.as_u16() == 503 && value["code"] == "busy" {
+                                return Err(crate::recovery::Busy.into());
+                            }
                             if !status.is_success() {
                                 bail!(
                                     "{}",
                                     value["error"].as_str().unwrap_or("Receiver write failed")
                                 );
                             }
+                            engine.confirm_local_route(&upload_peer, &address);
                             engine.record_transfer_channel(
                                 &upload_id,
                                 &upload_peer.id,
@@ -397,6 +488,11 @@ impl Engine {
                                 break;
                             }
                             Err(error) => {
+                                if transient(&error) && !error.is::<crate::recovery::Busy>() {
+                                    if let Some(address) = attempted {
+                                        engine.forget_local_route(&upload_peer.id, &address);
+                                    }
+                                }
                                 if !transient(&error) || attempt == 2 {
                                     return Err(error);
                                 }
@@ -476,10 +572,16 @@ impl Engine {
                 saved_at = std::time::Instant::now();
             }
         }
-        self.rpc(&peer, "complete", json!({"id":id})).await?;
+        if remote["state"] != "complete" {
+            self.transfer_rpc(&peer, &id, "complete", json!({"id":id}))
+                .await?;
+        }
         {
             let mut j = self.journal.lock().unwrap();
             let t = j.transfers.get_mut(&id).unwrap();
+            if t.state == "cancelled" {
+                bail!("Transfer cancelled")
+            }
             t.metrics.insert(
                 "dataWallMs".into(),
                 data_started.elapsed().as_secs_f64() * 1000.0,
@@ -496,7 +598,7 @@ impl Engine {
         );
         Ok(())
     }
-    fn check_cancel(&self, id: &str) -> Result<()> {
+    pub(crate) fn check_cancel(&self, id: &str) -> Result<()> {
         if *self.shutdown.borrow() {
             bail!("Background availability was stopped");
         }
@@ -655,7 +757,7 @@ impl Engine {
                 .copied()
                 .unwrap_or(waiting_started);
             if activity.elapsed() >= std::time::Duration::from_secs(30) {
-                bail!("Waiting for the preceding chunk stalled");
+                return Err(crate::recovery::Busy.into());
             }
             if *shutdown.borrow() {
                 bail!("Background availability was stopped");
@@ -718,22 +820,29 @@ impl Engine {
             .or_insert((offset, std::time::Instant::now()));
         let path = self.partial(id)?;
         let next_offset = offset + bytes.len() as u64;
-        let (_guard, write_ms, sync_ms) = tokio::task::spawn_blocking(move || -> Result<_> {
-            let write_started = std::time::Instant::now();
-            let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
-            file.set_len(offset)?;
-            file.seek(SeekFrom::Start(offset))?;
-            file.write_all(&bytes)?;
-            let write_ms = write_started.elapsed().as_secs_f64() * 1000.0;
-            let sync_started = std::time::Instant::now();
-            file.sync_data()?;
-            Ok((
-                guard,
-                write_ms,
-                sync_started.elapsed().as_secs_f64() * 1000.0,
-            ))
-        })
-        .await??;
+        let checkpoint = PathBuf::from(&self.config.root).join(format!("prefix-{id}.json"));
+        let checkpoint_data = serde_json::to_vec(&(&t.hash, next_offset))?;
+        let (_guard, write_ms, sync_ms, journal_ms) =
+            tokio::task::spawn_blocking(move || -> Result<_> {
+                let write_started = std::time::Instant::now();
+                let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
+                file.set_len(offset)?;
+                file.seek(SeekFrom::Start(offset))?;
+                file.write_all(&bytes)?;
+                let write_ms = write_started.elapsed().as_secs_f64() * 1000.0;
+                let sync_started = std::time::Instant::now();
+                file.sync_data()?;
+                let sync_ms = sync_started.elapsed().as_secs_f64() * 1000.;
+                let journal_started = std::time::Instant::now();
+                storage::atomic_write(&checkpoint, &checkpoint_data)?;
+                Ok((
+                    guard,
+                    write_ms,
+                    sync_ms,
+                    journal_started.elapsed().as_secs_f64() * 1000.,
+                ))
+            })
+            .await??;
         {
             let mut j = self.journal.lock().unwrap();
             let t = j.transfers.get_mut(id).unwrap();
@@ -743,12 +852,24 @@ impl Engine {
             t.offset = next_offset;
             t.state = "receiving".into();
         }
-        let journal_started = std::time::Instant::now();
-        self.save()?;
+        self.mark_changed();
         Ok(
-            json!({"offset":next_offset,"rxWriteMs":write_ms,"rxSyncMs":sync_ms,"rxJournalMs":journal_started.elapsed().as_secs_f64()*1000.0}),
+            json!({"offset":next_offset,"rxWriteMs":write_ms,"rxSyncMs":sync_ms,"rxJournalMs":journal_ms}),
         )
     }
+    pub(crate) fn release_receive(&self, id: &str) {
+        self.progress.lock().unwrap().remove(id);
+        self.receive_activity.lock().unwrap().remove(id);
+        self.transfer_rates.lock().unwrap().remove(id);
+        self.transfer_started.lock().unwrap().remove(id);
+        self.receiving.lock().unwrap().remove(id);
+        if uuid::Uuid::parse_str(id).is_ok() {
+            let _ = std::fs::remove_file(
+                PathBuf::from(&self.config.root).join(format!("prefix-{id}.json")),
+            );
+        }
+    }
+
     pub async fn complete_receive(&self, peer: &str, id: &str) -> Result<Value> {
         let lock = {
             self.receiving
@@ -773,7 +894,11 @@ impl Engine {
         if t.state == "complete" {
             return Ok(json!({"ok":true,"destination":t.destination}));
         }
-        if t.state == "cancelled" || t.offset != t.size {
+        if !matches!(
+            t.state.as_str(),
+            "accepted" | "receiving" | "finalizing" | "saveFailed"
+        ) || t.offset != t.size
+        {
             bail!("Transfer is not complete");
         }
         if t.state == "saveFailed" {
@@ -865,6 +990,7 @@ impl Engine {
             t.destination = Some(dest.to_string_lossy().into());
         }
         self.save()?;
+        self.release_receive(id);
         if path != dest {
             fs::remove_file(&path).await?;
         }
@@ -951,10 +1077,7 @@ impl std::fmt::Display for UploadStalled {
 }
 impl std::error::Error for UploadStalled {}
 fn transient(error: &anyhow::Error) -> bool {
-    error.is::<UploadStalled>()
-        || error
-            .downcast_ref::<reqwest::Error>()
-            .is_some_and(|e| e.is_timeout() || e.is_connect() || e.is_body() || e.is_request())
+    error.is::<UploadStalled>() || crate::recovery::transient(error)
 }
 pub(crate) fn user_error(error: &anyhow::Error) -> String {
     if transient(error) {

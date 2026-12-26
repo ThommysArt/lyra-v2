@@ -16,7 +16,21 @@ Each paired device defaults to **Local only**. Settings on desktop and Android c
 
 Settings lists the device's current IPv4 endpoints. Copy an endpoint to the other device's paired-device settings when discovery is unavailable. Enter complete HTTPS IP addresses with the engine port, separated by commas. Saving an address does not replace trust or pair a new device. Initial pairing still needs a reachable local endpoint and the existing pairing link/QR or approval flow. Overlay-only initial pairing is not supported by this change.
 
-The engine advertises interface endpoints in pairing links and authenticated pings. It learns alternatives from trusted pings and mDNS and checks TLS certificate possession before using an endpoint. It tries the explicit local endpoint for up to 300 ms, then probes local alternatives concurrently for up to 4 seconds, then permitted Tailscale IPv4 alternatives for up to 4 seconds. Automatic transfers can reuse a verified Tailscale endpoint for up to 30 seconds before testing local routes again. All probes disable proxies and redirects. An SSID match never establishes reachability. There is no subnet scan, public relay, automatic Tailscale login or access-rule change.
+The engine advertises interface endpoints in pairing links and authenticated pings. It retains a previously learned Tailscale address when a paired device stops advertising one. Discovery supplies hints. The engine checks the peer's TLS certificate and signs requests. Probes disable proxies and redirects.
+
+Automatic selection tries the current USB mapping first. A failed mapping is discarded. Network selection reuses a verified route for up to 30 seconds. Otherwise the preferred local address gets a head start of about 150 ms over other local addresses. Permitted Tailscale probes can start after 450 ms while LAN probes are pending. A search has a five-second budget, with at most four LAN and two Tailscale probes per peer and twelve probes globally. Later searches favor untried addresses over recent failures. Explicit channel choices stay on the selected transport.
+
+### Connect Tailscale when needed
+
+1. Install Tailscale, sign in and complete device and VPN approval on each device. Check that the devices can reach each other and that Lyra is running on the receiver.
+2. Enable **Allow Tailscale** for the paired device at both ends. Check the peer's Tailscale address in Lyra or save the alternate endpoint manually.
+3. Enable **Connect Tailscale when needed** on the device initiating a send or Files operation. Lyra can request a local connection after a failed attempt. Background heartbeats never request activation. Requests are limited to one per minute across peers.
+
+On Ubuntu and Windows, Lyra checks the installed CLI's backend status and runs `tailscale up` without flags for a stopped profile. The user must have permission to control the service. On Android, Lyra uses Tailscale's explicit connection intent when available and skips activation if a VPN is already active. Android background restrictions and Tailscale versions can require opening Tailscale manually.
+
+Lyra leaves the VPN connected. The local profile can affect other apps, DNS and exit-node routing. Lyra cannot switch on a remote device, sign in, approve a VPN prompt or change firewall and tailnet rules. If the receiver is offline, reconnect it and use **Retry now** on the sender.
+
+### Other connections
 
 Control, pairing reconnection, transfer chunks and resume use this route selection. A stalled transfer retains its normal durable resume behavior. Android's native H.264 upload resolves the receiver through the engine and keeps the paired certificate pin and per-session upload token. Both incoming control and chunks reject Tailscale sources unless allowed for that peer; native uploads enforce the same policy. Changing the policy closes the active screen session through Settings.
 

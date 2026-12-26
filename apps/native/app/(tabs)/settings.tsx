@@ -76,6 +76,10 @@ export default function Settings() {
             <Text style={s.small}>Changes apply to the next mirror session. Responsive mode limits the long edge to 1280 pixels; higher resolution uses 1920. Audio captures permitted media and games, never the microphone.</Text>
             {Platform.OS === "android" && <TransferAlerts/>}
             <Text style={s.label}>CONNECTIONS</Text>
+            <View style={s.row}><View style={{flex:1,gap:6}}>
+                <Text style={s.h2}>Connect Tailscale when needed</Text>
+                <Text style={s.small}>For transfers and browsing on allowed devices. Connects the phone’s VPN and leaves it connected. Set up Tailscale first.</Text>
+            </View><Switch label="Connect Tailscale when needed" value={snapshot?.autoTailscale??false} onValueChange={enabled=>run(()=>command({action:"setAutoTailscale",enabled}))}/></View>
 			<View style={s.row}>
 				<View style={{ flex: 1, gap: 6 }}>
 					<Text style={s.h2}>Background connections</Text>

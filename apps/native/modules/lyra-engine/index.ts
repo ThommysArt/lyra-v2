@@ -21,6 +21,7 @@ export default requireNativeModule("LyraEngine") as {
 	startAsync(): Promise<void>;
  pickContentAsync(kind:string):Promise<string>;
  pasteContentAsync():Promise<string>;
+ stageBatchAsync(items:string):Promise<string>;
  stageTextAsync(text:string):Promise<string>;
  listAppsAsync():Promise<string>;
  exportAppAsync(id:string):Promise<string>;

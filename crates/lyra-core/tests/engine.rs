@@ -1256,3 +1256,157 @@ async fn dashboard_and_history_keep_independent_cursors() {
     assert_eq!(dashboard["events"][0]["kind"], "after restart");
     restarted.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn offline_send_wakes_on_endpoint_change_and_has_one_owner() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let key = security::random_key();
+    let a = engine(&da, "Phone", &key).await;
+    let b = engine(&db, "Desktop", &security::random_key()).await;
+    a.command(json!({"action":"pair","invite":b.invite()}))
+        .await
+        .unwrap();
+    b.command(json!({"action":"setAutoAccept","enabled":true}))
+        .await
+        .unwrap();
+    let path = da.path().join("offline.bin");
+    std::fs::write(&path, b"survives reconnection").unwrap();
+    let change =
+        |address: &str| json!({"action":"setPeerAddress","peerId":b.device.id,"address":address});
+    a.command(change("https://127.0.0.1:1")).await.unwrap();
+    // Only the simulated failed address should be available initially.
+    a.journal
+        .lock()
+        .unwrap()
+        .peers
+        .get_mut(&b.device.id)
+        .unwrap()
+        .device
+        .endpoints
+        .clear();
+    let send = json!({"action":"send","peerId":b.device.id,"path":path});
+    let id = a.command(send.clone()).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let wait = |engine: Arc<Engine>, id: String, state: &'static str| async move {
+        tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            loop {
+                if engine.journal.lock().unwrap().transfers[&id].state == state {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    wait(a.clone(), id.clone(), "waiting").await;
+    assert!(a.command(json!({"action":"resume","id":id})).await.is_err());
+    assert_eq!(a.send_slots.available_permits(), 2);
+    let cancelled = a.command(send).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    wait(a.clone(), cancelled.clone(), "waiting").await;
+    a.command(json!({"action":"cancel","id":cancelled}))
+        .await
+        .unwrap();
+    a.stop();
+    let a = engine(&da, "Phone", &key).await;
+    a.command(change(&b.device.address)).await.unwrap();
+    wait(a.clone(), id.clone(), "complete").await;
+    assert_eq!(
+        a.journal.lock().unwrap().transfers[&cancelled].state,
+        "cancelled"
+    );
+    let t = b.journal.lock().unwrap().transfers[&id].clone();
+    assert_eq!(
+        std::fs::read(t.destination.unwrap()).unwrap(),
+        b"survives reconnection"
+    );
+    assert_eq!(b.journal.lock().unwrap().transfers.len(), 1);
+    assert!(a.command(json!({"action":"resume","id":id})).await.is_err());
+    a.stop();
+    b.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn background_wait_wakes_for_event_or_shutdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = engine(&dir, "Test", &security::random_key()).await;
+    let s = e
+        .command(json!({"action":"backgroundSnapshot"}))
+        .await
+        .unwrap();
+    let cmd = json!({"action":"backgroundSnapshot","revision":s["revision"],"instance":s["instance"],"afterEvent":0,"waitMs":15000});
+    let request = e.command(cmd.clone());
+    tokio::pin!(request);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(30), &mut request)
+            .await
+            .is_err()
+    );
+    e.event("wake", json!({}));
+    let v = tokio::time::timeout(std::time::Duration::from_secs(1), request)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(v["events"][0]["kind"], "wake");
+    let mut cmd = cmd;
+    cmd["afterEvent"] = json!(1);
+    let request = e.command(cmd);
+    tokio::pin!(request);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(30), &mut request)
+            .await
+            .is_err()
+    );
+    e.stop();
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), request)
+            .await
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_range_rejects_an_edited_prefix_even_at_same_size() {
+    let da = tempfile::tempdir().unwrap();
+    let db = tempfile::tempdir().unwrap();
+    let a = engine(&da, "Phone", &security::random_key()).await;
+    let b = engine(&db, "Desktop", &security::random_key()).await;
+    a.command(json!({"action":"pair","invite":b.invite()}))
+        .await
+        .unwrap();
+    let file = db.path().join("range.bin");
+    std::fs::write(&file, b"abcdefgh").unwrap();
+    let page = a
+        .command(json!({"action":"listRemoteFiles","peerId":b.device.id,"path":[]}))
+        .await
+        .unwrap();
+    let read = || {
+        let request = Signed::for_peer(
+            &a.signing,
+            &b.device.id,
+            "filesRead",
+            json!({
+                "path":["range.bin"],"max":8,"size":8,"offset":4,"grant":page["grant"],"prefix":security::digest(b"abcd")
+            }),
+        );
+        security::client(&b.device.fingerprint)
+            .unwrap()
+            .post(format!("{}/files/read", b.device.address))
+            .json(&request)
+            .send()
+    };
+    let response = read().await.unwrap();
+    assert_eq!(response.headers()["x-lyra-offset"], "4");
+    assert_eq!(response.bytes().await.unwrap().as_ref(), b"efgh");
+    std::fs::write(file, b"12345678").unwrap();
+    assert!(!read().await.unwrap().status().is_success());
+    a.stop();
+    b.stop();
+}

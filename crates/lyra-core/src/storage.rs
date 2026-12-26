@@ -76,6 +76,31 @@ pub fn destination(root: &Path, name: &str, id: &str) -> Result<PathBuf> {
     }
     Ok(root.join(format!("{}-{}", &id[..8], name)))
 }
+// A small durable record per active download avoids rewriting all historical
+// transfers under the engine lock for every chunk. It never grants access or
+// overrides terminal states in the main journal.
+pub(crate) fn restore_prefix(
+    root: &Path,
+    downloads: &Path,
+    t: &mut crate::model::Transfer,
+) -> Result<()> {
+    uuid::Uuid::parse_str(&t.id)?;
+    let checkpoint = root.join(format!("prefix-{}.json", t.id));
+    if let Ok(data) = std::fs::read(checkpoint) {
+        if let Ok((hash, n)) = serde_json::from_slice::<(String, u64)>(&data) {
+            if hash == t.hash && n >= t.offset && n <= t.size {
+                t.offset = n;
+                t.state = "receiving".into();
+            }
+        }
+    }
+    let partial = downloads.join(format!(".lyra-{}.part", t.id));
+    if t.destination.is_none() && std::fs::metadata(partial).map_or(0, |m| m.len()) < t.offset {
+        // Never skip missing bytes after a truncated staging file.
+        t.offset = 0;
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;

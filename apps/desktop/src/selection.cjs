@@ -46,11 +46,12 @@ function selectionStore(root) {
 			name: `Clipboard-${Date.now()}.png`,
 		};
 	}
-	async function folder(source) {
-		if (!(await fs.lstat(source)).isDirectory())
+	async function folder(source, batch) {
+		if (!batch && !(await fs.lstat(source)).isDirectory())
 			throw new Error("Select a folder");
 		const dest = await allocate(".zip"),
 			zip = new ZipFile();
+		zip.on("error", (error) => zip.outputStream.destroy(error));
 		const writing = pipeline(
 			zip.outputStream,
 			createWriteStream(dest, { flags: "wx", mode: 0o600 }),
@@ -71,7 +72,20 @@ function selectionStore(root) {
 						zip.addFile(sourceFile, relative, { compress: false });
 				}
 			}
-			await walk(source);
+			if (batch) {
+				const used = new Set();
+				for (const item of batch) {
+					if (!(await fs.lstat(item.path)).isFile())
+						throw Error("Choose regular files to bundle.");
+					const original = safeName(item.name);
+					if (original.includes(":")) throw Error("Unsupported archive name");
+					let name = original;
+					for (let n = 2; used.has(name.toLowerCase()); n++)
+						name = n + "-" + original;
+					used.add(name.toLowerCase());
+					zip.addFile(item.path, name, { compress: false });
+				}
+			} else await walk(source);
 			zip.end();
 			await writing;
 			return {
@@ -85,6 +99,12 @@ function selectionStore(root) {
 			throw error;
 		}
 	}
-	return { file, text, image, folder };
+	return {
+		file,
+		text,
+		image,
+		folder,
+		batch: (items) => folder("Lyra files", items),
+	};
 }
 module.exports = { selectionStore, textBytes, TEXT_LIMIT };

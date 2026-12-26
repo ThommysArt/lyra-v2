@@ -12,7 +12,11 @@ The current release is `dev0.0.16`. See [stress verification](docs/dev0.0.13-str
 4. Choose a paired device and send files. Android provides a **Send with Lyra** share target and a Quick Settings tile. Desktop provides a login-startup switch; Windows adds an Explorer file action.
 5. Choose **Share screen** or **View screen**. The other device approves the request. The sender approves the operating system's capture prompt. Desktop receives in a separate window that follows screen orientation. Android has a video player with landscape fullscreen. Either side can stop.
 
-Received files save in Downloads on desktop and Downloads/Lyra on Android. Interrupted outgoing transfers can resume from the receiver's durable checkpoint. A source that changed, disappeared, or lost its Android URI permission must be selected again.
+Received files save in Downloads on desktop and Downloads/Lyra on Android. If a connection drops, Lyra retries the send from the receiver's checkpoint. Use **Retry now** after changing networks or **Cancel** to stop waiting. A source that changed, disappeared, or lost its Android URI permission must be selected again.
+
+For several small files, **Send as one ZIP** can save time on high-latency links. The sender needs temporary space and the recipient gets a single archive to extract. See [transfer recovery and benchmarks](docs/transfer-recovery.md).
+
+Remote transfers can use your existing Tailscale network. To let Lyra reconnect the local VPN, follow [Tailscale setup](docs/peer-networking.md#connect-tailscale-when-needed). Automatic connection is off by default.
 
 Choose **Play on device** for a selected local video/audio file or a direct HTTPS media URL. The destination approves playback and plays the original media, with pause, seek, volume, and stop controls on the source. Desktop supports progressive files and unprotected HLS/DASH through its media player; Android uses Media3. A webpage link is not necessarily a media URL. Protected subscription playback requires the provider's supported receiver and authorization.
 

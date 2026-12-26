@@ -6,6 +6,7 @@ const {
 	Tray,
 	Menu,
 	Notification,
+	powerMonitor,
 	safeStorage,
 	session,
 	desktopCapturer,
@@ -58,6 +59,7 @@ function approveContent(item) {
 }
 const accessory = require("./accessory.cjs").createAccessory({ command });
 const usb = require("./usb.cjs").createUsb({ command });
+const connectTailscale = require("./tailscale.cjs").createConnector();
 const usbQueue = require("./usb.cjs").createQueue();
 let serial = 0;
 const lock = app.requestSingleInstanceLock();
@@ -181,7 +183,10 @@ function protectKey() {
 		safeStorage,
 	);
 }
+let restartTimes = [];
 function startEngine() {
+	engineFailure = undefined;
+	let identityMismatch = false;
 	readyPromise = new Promise((resolve, reject) => {
 		let key;
 		try {
@@ -204,6 +209,13 @@ function startEngine() {
 			try {
 				const reply = JSON.parse(line);
 				if (reply.ready) {
+					if (localEnginePin && localEnginePin !== reply.snapshot.device.fingerprint) {
+						identityMismatch = true;
+						engineFailure = "The restarted connection service has a different identity.";
+						reject(new Error(engineFailure));
+						engine.stdin.end();
+						return;
+					}
 					localEnginePin = reply.snapshot.device.fingerprint;
 					resolve(reply.snapshot);
 					return;
@@ -221,10 +233,21 @@ function startEngine() {
 			}
 		});
 		engine.on("exit", () => {
-			engineFailure = "The connection service stopped. Restart Lyra.";
-			for (const p of waiting.values()) p.reject(new Error(engineFailure));
+			engineFailure ??= "The connection service stopped. Restart Lyra.";
+			for (const p of waiting.values()) {
+				clearTimeout(p.timer);
+				p.reject(new Error(engineFailure));
+			}
 			waiting.clear();
 			reject(new Error(engineFailure));
+			// Only recover an engine which previously opened this identity.
+			// Wait for process exit so two engines never own the same journal.
+			if (quit || identityMismatch || !localEnginePin) return;
+			restartTimes = restartTimes.filter(t => Date.now() - t < 60000);
+			if (restartTimes.length >= 3) return;
+			const delay = 1000 * 2 ** restartTimes.length;
+			restartTimes.push(Date.now());
+			setTimeout(() => { if (!quit) startEngine(); }, delay).unref();
 		});
 		engine.stdin.write(
 			JSON.stringify({
@@ -449,6 +472,9 @@ const allowed = new Set([
 	"playbackReport",
 	"peerCapabilities",
 	"setAutoAccept",
+	"setAutoTailscale",
+	"retryNow",
+	"sendBatch",
 	"setPeerNetwork",
 	"setFileAccess",
 	"setScreenApproval",
@@ -471,6 +497,13 @@ ipcMain.handle("lyra:command", async (event, cmd) => {
 		!approvedFiles.has(cmd.source.path)
 	)
 		throw new Error("Choose this media before playing it");
+	if (cmd.action === "sendBatch") {
+		if (!Array.isArray(cmd.paths) || cmd.paths.length < 2 ||
+			!cmd.paths.every((file) => approvedFiles.has(file))) throw Error("Choose files before bundling.");
+		const batch = await selections.batch(cmd.paths.map((file) =>
+			contentMetadata.get(file) ?? { path: file, name: path.basename(file) }));
+		return command({action:"send",peerId:cmd.peerId,path:batch.path,name:batch.name,kind:"folder"});
+	}
 	if (cmd.action === "send" && !approvedFiles.has(cmd.path))
 		throw new Error("Choose this file before sending it");
 	if (cmd.action === "send") {
@@ -821,7 +854,7 @@ app
 			} catch {
 				/* ADB is optional; accessory mode remains available. */
 			}
-			if (!quit) setTimeout(discoverUsb, 3000).unref();
+			if (!quit) setTimeout(discoverUsb, usb.status().routes.length ? 3000 : 12000).unref();
 		};
 		if (
 			!process.env.LYRA_TEST_DATA_DIR &&
@@ -848,22 +881,30 @@ app
 			]),
 		);
 		tray.on("click", () => openWindow());
-		let advertisedHost = addresses()[0] || "127.0.0.1";
+		const interfaceKey = () => Object.values(os.networkInterfaces()).flat().filter(a=>a?.family==="IPv4").map(a=>a.address).sort().join(",");
+		let interfaces = interfaceKey();
 		const refreshAddress = setInterval(async () => {
 			try {
 				const host = addresses()[0] || "127.0.0.1";
-				if (host !== advertisedHost) {
+				if (interfaceKey() !== interfaces) {
 					await command({ action: "setAddress", host });
-					advertisedHost = host;
+					interfaces = interfaceKey();
 				}
 			} catch {}
 		}, 5000);
 		refreshAddress.unref();
-		let revision, instance;
+		powerMonitor.on("resume", () => {
+			if (!quit) void command({ action: "setAddress", host: addresses()[0] || "127.0.0.1" }).catch(() => {});
+		});
+		let revision, instance, waitMs = 0;
 		const background = async () => {
 			try {
-				const s = await command({ action: "backgroundSnapshot", revision, instance, afterEvent: lastEvent });
+				const s = await command({ action: "backgroundSnapshot", revision, instance, afterEvent: lastEvent, waitMs });
+				if (instance !== s.instance || s.events.length)
+					window?.webContents.send("lyra:state-changed");
+				if (instance !== s.instance) lastEvent = 0;
 				instance = s.instance;
+				waitMs = s.playback?.length ? 800 : 15000;
 				const incoming = new Set(
 					(s.playback ?? [])
 						.filter((p) => p.status === "incoming")
@@ -907,6 +948,14 @@ app
 				if (sourcesClean) revision = s.revision;
 				for (const e of s.events) {
 					lastEvent = e.seq;
+					if (e.kind === "connectTailscale" && Date.now()/1000-e.data.at < 20) {
+						const state = await command({action:"dashboard"});
+						if (state.autoTailscale && state.peers.some(p=>p.confirmed && p.device.id===e.data.peerId && p.network.allowTailscale)) {
+							void connectTailscale().then(()=>command({action:"retryNow"})).catch(error=>{
+								if (Notification.isSupported()) new Notification({title:"Lyra",body:error.message}).show();
+							});
+						}
+					}
 					// The renderer owns the media controller. Start it for incoming
 					// requests even when Lyra was launched in the tray.
 					if (e.kind === "signal" && ["share-request", "view-request"].includes(e.data.message?.type))
@@ -937,7 +986,7 @@ app
 					}
 				}
 			} catch {}
-			if (!quit) setTimeout(background, 1000).unref();
+			if (!quit) setTimeout(background, engineFailure ? 3000 : 200).unref();
 		};
 		void background();
 	})

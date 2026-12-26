@@ -24,7 +24,7 @@ internal data class TransferStatus(
             val labels = mapOf("sending" to "Sending", "receiving" to "Receiving",
                 "finalizing" to "Saving", "offered" to "Review incoming file",
                 "offering" to "Waiting for approval", "accepted" to "Starting download",
-                "queued" to "Preparing file")
+                "queued" to "Preparing file", "waiting" to "Waiting for device")
             val active = (0 until records.length()).map { records.getJSONObject(it) }
                 .filter { it.optString("state") in labels }
             val item = active.minByOrNull { labels.keys.indexOf(it.getString("state")) } ?: return null

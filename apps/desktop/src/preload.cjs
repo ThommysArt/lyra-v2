@@ -45,3 +45,4 @@ window.addEventListener("drop", (event) => {
 	ipcRenderer.send("lyra:drop", paths.filter(Boolean));
 });
 ipcRenderer.on("lyra:drop-error", () => window.dispatchEvent(new Event("lyra-drop-error")));
+ipcRenderer.on("lyra:state-changed", () => window.dispatchEvent(new Event("lyra-state-changed")));

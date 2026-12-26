@@ -52,3 +52,26 @@ test("folder archive preserves nested files, empty directories, and excludes sym
 		await fs.rm(root, { recursive: true, force: true });
 	}
 });
+test("batch keeps both files when display names collide", async () => {
+	const root = await fs.mkdtemp(join(tmpdir(), "lyra-batch-"));
+	try {
+		const store = selectionStore(root);
+		const first = await store.text("first document");
+		const second = await store.text("second document");
+		const item = await store.batch([
+			{ ...first, name: "file.txt" },
+			{ ...second, name: "File.txt" },
+		]);
+		const zip = await fs.readFile(item.path);
+		for (const text of [
+			"file.txt",
+			"2-File.txt",
+			"first document",
+			"second document",
+		])
+			assert(zip.includes(Buffer.from(text)));
+		await assert.rejects(store.batch([{ ...first, name: "../outside" }]));
+	} finally {
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
