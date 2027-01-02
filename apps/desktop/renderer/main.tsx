@@ -1,3 +1,4 @@
+import { RemoteFiles } from "./components/RemoteFiles";
 import { ScreenConnection } from "./components/ScreenConnection";
 import { PlaybackPanel } from "./components/Playback";
 import {AirPlay, type AirPlayRequest} from "./components/AirPlay";
@@ -16,6 +17,7 @@ import {
 	transferChannels,
 	type Snapshot,
 	type TransferHistory,
+	type TransferChannel,
 	type Command,
 	type Device,
 } from "@lyra-v2/protocol";
@@ -44,6 +46,7 @@ declare global {
    airplayReceiver:(value:{cmd:string})=>Promise<any>;
 			command: (cmd: Command) => Promise<any>;
 			chooseFiles: () => Promise<string[]>;
+			downloadRemoteFile: (peerId: string, path: string[], grant: string) => Promise<{ name: string; channel: TransferChannel } | null>;
    pickContent: (kind:string)=>Promise<SelectedContent[]>;
    stageText: (text:string)=>Promise<SelectedContent>;
    pasteContent: ()=>Promise<{text:string;files:SelectedContent[]}>;
@@ -502,6 +505,9 @@ function App() {
 											</span>
 										</UiButton>
 										<div className="actions">
+											{p.confirmed && ["linux", "win32", "darwin"].includes(p.device.platform) && (
+												<RemoteFiles device={p.device} />
+											)}
 											<UiButton
 												onClick={() => setScreenSetup({peerId:p.device.id, mode:"share"})}
 											>
