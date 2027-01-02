@@ -1,5 +1,11 @@
 # Peer networking
 
+## Browse files between computers
+
+Open **Devices** and click **Browse files** next to a paired computer. Select a folder to open it, use the up arrow to go back one level, or select **Computer** to return to the root. **Load more** shows the next 100 entries. The browser shows which connection Lyra selected automatically.
+
+Select a file to save a local copy with the system Save dialog. Browsing is read-only. The sharing computer controls access under **Settings → Paired devices → Allow read-only file browsing**. Both computers must be running Lyra.
+
 ## Browse a computer from Android
 
 1. In Lyra on Android, open **Files** and select a paired computer. The browser opens at the filesystem root. On Windows it opens at the root of the drive where Lyra stores its app data.

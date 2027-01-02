@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("lyra", {
 	windowAction: (action) => ipcRenderer.invoke("lyra:window-action", action),
 	viewerSize: (value) => ipcRenderer.invoke("lyra:viewer-size", value),
 	command: (cmd) => ipcRenderer.invoke("lyra:command", cmd),
+	downloadRemoteFile: (peerId, path, grant) => ipcRenderer.invoke("lyra:download-remote", peerId, path, grant),
 	chooseFolder: () => ipcRenderer.invoke("lyra:folder"),
  pickContent: (kind) => ipcRenderer.invoke("lyra:pick-content",kind),
  stageText: (text) => ipcRenderer.invoke("lyra:stage-text",text),

@@ -252,7 +252,8 @@ async function command(cmd) {
 	if (engineFailure) throw new Error(engineFailure);
 	const requestId = ++serial;
 	return new Promise((resolve, reject) => {
-		const timer = setTimeout(() => {
+		// Streaming reads enforce their own inactivity deadlines in the engine.
+		const timer = cmd.action === "fetchRemoteFile" ? undefined : setTimeout(() => {
 			waiting.delete(requestId);
 			reject(new Error("Service request timed out"));
 		}, 35000);
@@ -438,6 +439,7 @@ const allowed = new Set([
 	"snapshot",
 	"dashboard",
 	"transferHistory",
+	"listRemoteFiles",
 	"invite",
 	"pair",
 	"approvePair",
@@ -640,6 +642,32 @@ ipcMain.handle("lyra:copy-text", (event, text) => {
 	checkSender(event);
 	textBytes(text);
 	clipboard.writeText(text);
+});
+// Keep the local destination out of renderer control. The engine creates a
+// new file, so stage beside the chosen path until the full stream is synced.
+ipcMain.handle("lyra:download-remote", async (event, peerId, parts, grant) => {
+	checkSender(event);
+	const name = Array.isArray(parts) && parts.at(-1);
+	if (typeof name !== "string" || !name || name.startsWith(".") ||
+		/[\\/:\x00-\x1f]/.test(name) || typeof grant !== "string" || !grant)
+		throw new Error("Choose a file on the paired computer");
+	const { canceled, filePath } = await dialog.showSaveDialog(window, {
+		title: "Save a copy",
+		defaultPath: path.join(app.getPath("downloads"), name),
+		properties: ["showOverwriteConfirmation", "createDirectory"],
+	});
+	if (canceled || !filePath) return null;
+	const folder = await fs.promises.mkdtemp(path.join(path.dirname(filePath), ".lyra-"));
+	const destination = path.join(folder, "download");
+	try {
+		const { channel } = await command({
+			action: "fetchRemoteFile", peerId, path: parts, grant, destination,
+		});
+		await fs.promises.rename(destination, filePath);
+		return { name: path.basename(filePath), channel };
+	} finally {
+		await fs.promises.rm(folder, { recursive: true, force: true });
+	}
 });
 ipcMain.handle("lyra:files", async (event) => {
 	checkSender(event);
